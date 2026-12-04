@@ -1,0 +1,38 @@
+X 区：DS + Timer v4 一键执行 prompt
+更新：2026-12-04 12:20（北京时间，UTC+8）
+启动器提交：86317461ef4d69e2f97a498519bb3a96dccc1f13
+设备代码提交：00042be25a8060501c2c56e03593b3121e15254e
+
+给 X agent：
+请等用户确认本轮 8 台 × 8 卡独占后，在 X 协调端执行以下命令。把 X_HOSTS 设成本轮共享盘上按 node rank 排序的 8 节点清单，把 X_PORT 设成本轮预留端口；不要沿用旧清单或自选机器。仅使用既有的 GitCode、SSH 和容器权限。下载这个文件不代表获准占卡。
+
+--- Bash 命令 ---
+set -euo pipefail
+: "${X_HOSTS:?请设置本轮共享盘上的 hosts 清单}"
+: "${X_PORT:?请设置本轮预留的空闲端口}"
+SHARE=${X_SHARE:-/mnt/share/ep64-flash-region-x}
+CHECKOUT="$SHARE/exp-v4-launcher-8631746"
+REPO=https://gitcode.com/Yancy_/exp.git
+BRANCH=codex/deepgemm-ascend-dispatch-pair-timer
+LAUNCHER=86317461ef4d69e2f97a498519bb3a96dccc1f13
+if [[ ! -e "$CHECKOUT" ]]; then
+  git clone --single-branch --branch "$BRANCH" "$REPO" "$CHECKOUT"
+  git -C "$CHECKOUT" checkout --detach "$LAUNCHER"
+fi
+[[ $(git -C "$CHECKOUT" rev-parse HEAD) == "$LAUNCHER" ]]
+extra=()
+if [[ -n ${X_SSH_HOSTS:-} ]]; then
+  extra+=(--ssh-hosts "$X_SSH_HOSTS")
+fi
+python3 "$CHECKOUT/scripts/region_x_timer_v4/run_once.py" \
+  --share "$SHARE" --hosts "$X_HOSTS" --port "$X_PORT" "${extra[@]}"
+--- 命令结束 ---
+
+只跑 v4 候选：Flash EP64，1 个 FP8 共享专家，low_latency=True；
+每 rank balanced BS32/64/96/128/256/512/1024，额外跑 BS1024 skew。没有 BS4096、官方 A/B 或 Golden。
+脚本负责合理复用或构建 v4 wheel、并行启动八台、READY gate 和 audit。不要额外跑 smoke、HCCL 探针、手动扇出或等待空闲的扫描。不改内核、打点或调度。
+
+10 发热身，20 发 timer-off 性能采样，按后 10 发计算逐轮 rank-min / rank-max 后求均值。采图时同一 stream 连续入队 4 发 timer-off，再抓第 35 发 timer-on；前置发和采图之间不要同步。采图不计性能。
+
+成功回报 RUN、summary.json、七档 balanced 和一档 skew 的耗时、BS32/96 的三类 wait 峰值、BS1024 skew 的 dispatch_rows=2 命中数。8 个 case 各应有 64 份 v4 JSON 和 64 份 cycle CSV，各共 512 份。不把 0 命中报成已覆盖，也不报相对官方加速。
+失败就回报阶段、错误、RUN 和日志路径；别改脚本绕过、别自动重跑。不要把节点清单、日志或原始 trace 上传到个人网站。
