@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Region X EP64 POD Union V1 单跑 BS1024 的构建、封存和启动手册。">
-  <title>X 区 EP64 Union V1 执行 Prompt · YuHsin</title>
+  <meta name="description" content="Region X EP64 POD Union V1 六档降序运行的构建、封存和启动手册。">
+  <title>X 区 EP64 Union V1 六档执行 Prompt · YuHsin</title>
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/home.css">
   <style>
@@ -25,8 +25,8 @@
     <nav aria-label="主导航"><a href="../">首页</a><a href="../megamoe-performance/index.html#ds-converge">性能实验室</a><a href="./#ep64-urma-d605954-x">文件下载</a></nav>
   </header>
   <main class="prompt-main" id="main">
-    <h1>X 区 EP64 Union V1 执行 Prompt</h1>
-    <p>Union V1 ab6596e · BS1024 balanced · 从构建到启动的完整步骤</p>
+    <h1>X 区 EP64 Union V1 六档执行 Prompt</h1>
+    <p>Union V1 ab6596e · BS1024 → 512 → 256 → 128 → 64 → 32 · balanced</p>
     <div class="prompt-actions">
       <button class="button primary" id="copy-prompt" type="button" hidden>复制完整 Prompt</button>
       <a class="button" href="https://gitcode.com/Yancy_/exp/tree/codex/ds-pod-union-4x4">查看 V1 源码分支</a>
@@ -35,9 +35,9 @@
     </div>
     <pre class="prompt-body" id="prompt"># Region X EP64 Union V1 跑通手册
 
-本轮单跑 V1 的 BS1024 balanced。V1 固定为 Yancy_/exp 的 codex/ds-pod-union-4x4 分支提交 ab6596e6c017f8db979e613e9fee9c606c8325d8。V1 按四口一组拆分 Dispatch 和 Combine，阶段 0 先通信本组，收齐全 EP 排空回执后进入阶段 1。模型固定 Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL，EP64（8 台 × 8 卡）。
+本轮只跑 V1，固定同一个 EP64 RUN 按 BS1024 → 512 → 256 → 128 → 64 → 32 的顺序跑完六档，全部使用 balanced 路由。V1 固定为 Yancy_/exp 的 codex/ds-pod-union-4x4 分支提交 ab6596e6c017f8db979e613e9fee9c606c8325d8。V1 按四口一组拆分 Dispatch 和 Combine，阶段 0 先通信本组，收齐全 EP 排空回执后进入阶段 1。模型固定 Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL，EP64（8 台 × 8 卡）。
 
-本次沿用已跑通的单版本实验流程。MTE 只做本轮 BF16 与专家计数对照，性能只测 V1 URMA。计时为 profiler 的 timer-off kernel Duration，10 次 warmup、20 次采样、保留后 10 次，逐轮取 64 rank 极值再平均。性能测完后连入队 4 次 timer-off，再在第 35 发打开 timer v4。
+本次沿用已跑通的单版本实验流程。MTE 只做本轮 BF16 与专家计数对照，性能只测 V1 URMA。每档均以 profiler 的 timer-off kernel Duration 计时，10 次 warmup、20 次采样、保留后 10 次，逐轮取 64 rank 极值再平均。每档性能测完后再连入队 4 次 timer-off，于该档第 35 发打开 timer v4。
 
 ## 0. 预约信息
 
@@ -137,6 +137,17 @@ patch(root / "scripts/region_x_urma/run_once.py", [
 ])
 
 patch(root / "tests/run_dispatch_pair_ep64.py", [
+    ('MATRIX = ((1024, "balanced"),)',
+     'MATRIX = tuple((bs, "balanced") for bs in (1024, 512, 256, 128, 64, 32))'),
+    ('                               with_baseline=False, base=base, **model)\n            for bs, routing in MATRIX:',
+     '                               with_baseline=False, base=base, **model)\n'
+     '            ctp_rows = None\n'
+     '            for bs, routing in MATRIX:'),
+    ('                print(f"Rank {rank}: MTE reference ready; preparing CTP channels", flush=True)\n'
+     '                ctp_rows = base.prepare_combine_urma(rank_hosts)',
+     '                if ctp_rows is None:\n'
+     '                    print(f"Rank {rank}: MTE reference ready; preparing CTP channels", flush=True)\n'
+     '                    ctp_rows = base.prepare_combine_urma(rank_hosts)'),
     ('            base = ds.SymmBuffer(group, num_max_tokens_per_rank=1024, **model)',
      '            need(cfg.get("union_mode") == "v1", "Missing V1 launch mode")\n'
      '            ports = cfg["union_port_ids"]\n'
@@ -165,7 +176,7 @@ printf 'BUNDLE=%s\nENV_SCRIPT=%s\n' "$BUNDLE" "$ENV_SCRIPT"
 
 ## 3. 在预约协调宿主机预演并启动
 
-在协调宿主机新 shell 填入上一步的 STAGE 和本轮预约的三个值。以下先做一次 prepare-only，生成的预演 RUN 不启动 NPU。进入窗口时运行最后一条正式命令。launcher 会用同一个新 RUN 并行启动 8 台容器并完成设备门禁。
+在协调宿主机新 shell 填入上一步的 STAGE 和本轮预约的三个值。以下先做一次 prepare-only，生成的预演 RUN 不启动 NPU。进入窗口时运行最后一条正式命令。launcher 会用同一个新 RUN 并行启动 8 台容器、完成设备门禁、建链一次并顺序跑六档。每档独立留正确性、性能和 trace。
 
 ~~~bash
 set -euo pipefail
@@ -190,11 +201,11 @@ setsid nohup python3 -u -B "$BUNDLE/run_once.py" "${ARGS[@]}" &gt;"$LOG" 2&gt;&a
 printf 'LOG=%s\n' "$LOG"
 ~~~
 
-预演检查 manifest 的 wheel_commit、union_mode 和 union_port_ids。预期 wheel_commit 为 ab6596e6c017f8db979e613e9fee9c606c8325d8，union_mode 为 v1，8 个端口各展开 8 次。正式运行跟踪到 DONE 或第一处失败。如遇 SSH 认证问题，先在协调机用本轮已有可信 SSH 目标逐台核对；现有 launcher 保持 StrictHostKeyChecking。
+预演检查 manifest 的 wheel_commit、union_mode、union_port_ids 和 cases。cases 必须是 bs1024_balanced、bs512_balanced、bs256_balanced、bs128_balanced、bs64_balanced、bs32_balanced，顺序一致。预期 wheel_commit 为 ab6596e6c017f8db979e613e9fee9c606c8325d8，union_mode 为 v1，8 个端口各展开 8 次。正式运行跟踪到 DONE 或第一处失败。如遇 SSH 认证问题，先在协调机用本轮已有可信 SSH 目标逐台核对；现有 launcher 保持 StrictHostKeyChecking。
 
 ## 4. 成功和回传
 
-以 DONE 和 summary.json 的完整审计为准。预期 bs1024_balanced 下 64 份 validation.json、64 份 perf.json、64 份分组 timer JSON、64 份 cycle CSV。64 rank 的 BF16 和专家计数通过；全组 CTP 行数为 344,064，合计 3,523,215,360 B。回传 RUN、summary.json 路径和 rank_max_mean_us。
+以 DONE 和 summary.json 的完整审计为准。六档按上述顺序出结果，每档 64 份 validation.json、64 份 perf.json、64 份分组 timer JSON 和 64 份 cycle CSV。六档合计 384 份 timer JSON 和 384 份 CSV。每档核对 64 rank 的 BF16 和专家计数；六档全组 CTP 行数依次为 344064、172032、86016、43008、21504、10752。回传 RUN、summary.json 路径，以及按顺序列出的六档 rank_max_mean_us。
 
 失败回传 RUN（如已生成）、首个实际错误和日志路径。先查 control/abort_*.json、launcher-logs/node_*.log，再看回执指向的容器内 worker.log。保留首轮现场。
 </pre>
