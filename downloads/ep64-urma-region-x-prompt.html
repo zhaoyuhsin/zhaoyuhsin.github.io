@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Region X EP64 Combine URMA base 与 POD Union 4×4 v2 的六档统测及一键交接 Prompt。">
-  <title>X 区 EP64 Combine URMA 六档统测 Prompt · YuHsin</title>
+  <meta name="description" content="Region X EP64 POD Union V1 单跑 BS1024 的构建、封存和启动手册。">
+  <title>X 区 EP64 Union V1 执行 Prompt · YuHsin</title>
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/home.css">
   <style>
@@ -25,76 +25,178 @@
     <nav aria-label="主导航"><a href="../">首页</a><a href="../megamoe-performance/index.html#ds-converge">性能实验室</a><a href="./#ep64-urma-d605954-x">文件下载</a></nav>
   </header>
   <main class="prompt-main" id="main">
-    <h1>X 区 EP64 Combine URMA 六档统测 Prompt</h1>
-    <p>base 89a9d6e 对 v2 ab6596e，覆盖 BS32、64、128、256、512、1024。此 Prompt 用于准备和验收双版本包。</p>
+    <h1>X 区 EP64 Union V1 执行 Prompt</h1>
+    <p>Union V1 ab6596e · BS1024 balanced · 从构建到启动的完整步骤</p>
     <div class="prompt-actions">
       <button class="button primary" id="copy-prompt" type="button" hidden>复制完整 Prompt</button>
-      <a class="button" href="https://gitcode.com/Yancy_/exp/tree/codex/ds-pod-union-4x4">查看 v2 源码</a>
+      <a class="button" href="https://gitcode.com/Yancy_/exp/tree/codex/ds-pod-union-4x4">查看 V1 源码分支</a>
       <a class="button" href="files/ep64-urma-d605954-x.tar.gz" download>历史单版本包 d605954</a>
       <span id="copy-status" role="status"></span>
     </div>
-    <pre class="prompt-body" id="prompt">请准备一次 Region X 真实 POD Union EP64 的两版本 URMA 性能统测。目标是在预约窗口前完成构建、封存和运行时验收，X agent 到窗口只执行一条命令并回传结果。
+    <pre class="prompt-body" id="prompt"># Region X EP64 Union V1 跑通手册
 
-## 固定版本和拓扑
+本轮单跑 V1 的 BS1024 balanced。V1 固定为 Yancy_/exp 的 codex/ds-pod-union-4x4 分支提交 ab6596e6c017f8db979e613e9fee9c606c8325d8。V1 按四口一组拆分 Dispatch 和 Combine，阶段 0 先通信本组，收齐全 EP 排空回执后进入阶段 1。模型固定 Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL，EP64（8 台 × 8 卡）。
 
-- A / base：codex/ds-urma-combine-multi-ep，提交 89a9d6efc78f162c716d3753f297d87b0a8a523c。走原有全互拉，Combine 开 URMA。
-- B / v2：codex/ds-pod-union-4x4，提交 ab6596e6c017f8db979e613e9fee9c606c8325d8。走 Union 4×4 两阶段 Dispatch 和 Combine，Combine 同样开 URMA。
-- 8 台 × 8 卡，使用 POD 实际的 8 个 Union 物理口。每个口对应连续 8 个进程组 rank。B 在构造 base SymmBuffer 时显式传入 union_port_ids，派生 case buffer 会继承。URMA 建链另用 rank_hosts。两份映射都按同一 rank 顺序生成，并保存到 RUN。
-- 两版用相同的节点、rank 顺序、输入、权重和路由。固定 Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL、balanced，每 rank 跑 BS32、64、128、256、512、1024。
+本次沿用已跑通的单版本实验流程。MTE 只做本轮 BF16 与专家计数对照，性能只测 V1 URMA。计时为 profiler 的 timer-off kernel Duration，10 次 warmup、20 次采样、保留后 10 次，逐轮取 64 rank 极值再平均。性能测完后连入队 4 次 timer-off，再在第 35 发打开 timer v4。
 
-## 从 Yancy_/exp 获取 A、B 源码
+## 0. 预约信息
 
-两个版本都已推到 https://gitcode.com/Yancy_/exp.git。在构建准备机一次取回两个分支，分别检出固定提交。若 GitCode 直连失败，在准备机使用已验证的代理执行 git fetch。
+在本轮预约协调宿主机核对下列三项：
+
+- HOSTS 是共享盘上 8 行 IPv4，按 node rank 0–7 排序。首行是 MASTER_ADDR。
+- PORT 是本轮预约端口。
+- PORT_ORDER 是实际 Union 物理口映射，8 个互异的整数 ID，按 HOSTS 相同顺序填写。每个物理口对应连续 8 个 rank。rank 0–31 和 32–63 分别是两组。映射取自 POD 拓扑记录。
+
+SSH 目标和容器 IP 不同时，用同序的 --ssh-hosts 文件。健康例外以本轮明确批准的节点为准。旧手册里写的地址、端口和 Alarm 例外只对应旧预约。
+
+## 1. 在协调容器构建和验收 wheel（可在预约前完成）
+
+进入 deepep_test 容器。下面复用 Region X 成功的 P257 构建入口和成功构建树的依赖。若现场已有完全匹配该提交的 wheel、commit.txt 和 wheel.sha256，ART 指向那份已验产物即可。DONOR 以实际成功的 P257 构建树为准，BUILD_PY 是构建 wheel 的 Python，X_PY 是 worker 用的 Python。
+
+~~~bash
+set -eo pipefail
+SHARE=/mnt/share/ep64-flash-region-x
+REV=ab6596e6c017f8db979e613e9fee9c606c8325d8
+BUILD_PY=/usr/local/python3.12.13/bin/python
+X_PY=/deepep-test/timer-env-main/bin/python
+TORCH_SITE=/usr/local/python3.12.13/lib/python3.12/site-packages
+DONOR=/deepep-test/ds-timer-build/main-timer
+mkdir -p "$SHARE/artifacts-timer"
+STAGE=$(mktemp -d "$SHARE/artifacts-timer/union-v1-ab6596e.XXXXXX")
+SRC="$STAGE/src"
+ART="$STAGE/wheel"
+BUNDLE="$STAGE/bundle"
+ENV_SCRIPT="$STAGE/ascend_env_wrapper.sh"
+
+git init -q "$SRC"
+git -C "$SRC" remote add origin https://gitcode.com/Yancy_/exp.git
+git -C "$SRC" fetch --no-tags origin refs/heads/codex/ds-pod-union-4x4
+git -C "$SRC" checkout --detach "$REV"
+test "$(git -C "$SRC" rev-parse HEAD)" = "$REV"
+
+cat &gt; "$ENV_SCRIPT" &lt;&lt;'EOF'
+source /usr/local/Ascend/cann/set_env.sh
+HCC_LIB=/usr/local/Ascend/cann-9.3.0.P257/tools/hcc/sysroot/usr/lib64
+test -r "$HCC_LIB/libstdc++.so.6"
+export LD_LIBRARY_PATH="$HCC_LIB:${LD_LIBRARY_PATH:-}"
+EOF
+source "$ENV_SCRIPT"
+export LD_LIBRARY_PATH="$TORCH_SITE/torch/lib:$TORCH_SITE/torch_npu/lib:${LD_LIBRARY_PATH:-}"
+bash "$SRC/scripts/build_dispatch_pair_ep64_x.sh" "$BUILD_PY" "$ART" "$DONOR"
+
+test "$(cat "$ART/commit.txt")" = "$REV"
+(cd "$ART" &amp;&amp; sha256sum -c wheel.sha256)
+WHEEL="$ART/$(cat "$ART/wheel-name.txt")"
+"$X_PY" -I -B - "$WHEEL" &lt;&lt;'PY'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+import sys
+with TemporaryDirectory() as tmp, ZipFile(sys.argv[1]) as wheel:
+    wheel.extractall(tmp)
+    sys.path.insert(0, tmp)
+    import deep_gemm, deep_gemm._C
+    assert Path(deep_gemm._C.__file__).resolve().is_relative_to(Path(tmp))
+    print("C_OK", deep_gemm._C.__file__)
+PY
+printf 'STAGE=%s\nBUNDLE=%s\nENV_SCRIPT=%s\n' "$STAGE" "$BUNDLE" "$ENV_SCRIPT"
+~~~
+
+GitCode 直连有问题时，用该环境已验证的代理拉这个 ref。旧手册的 CANN P257 sysroot wrapper 已包含在上面。导入失败时保留第一条 ImportError 和实际 libstdc++ 路径，先修到 C_OK 再封存。
+
+## 2. 把 V1 端口参数接入旧 launcher 并封存
+
+在上一步同一个容器 shell 执行。先按固定提交构建 wheel，然后只修改这个独立 checkout 的 launcher 和测试 runner。下面脚本会检查替换点，并创建本地 runner-only 提交；正式产物分别记录 runner 提交和原 wheel 提交。已有 wheel 分支代码保持 ab6596e。
+
+~~~bash
+"$X_PY" -B - "$SRC" &lt;&lt;'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+
+def patch(path, edits):
+    text = path.read_text(encoding="utf-8")
+    for before, after in edits:
+        if text.count(before) != 1:
+            raise SystemExit(f"{path}: expected one V1 anchor: {before!r}")
+        text = text.replace(before, after, 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+patch(root / "scripts/region_x_urma/run_once.py", [
+    ("               allow_alarm_node=args.allow_alarm_node)",
+     "               allow_alarm_node=args.allow_alarm_node, union_mode='v1',\n"
+     "               union_port_ids=[port for port in args.union_port_order for _ in range(8)])"),
+    ("    p.add_argument('--port', type=int, help='Port reserved for this run')",
+     "    p.add_argument('--port', type=int, help='Port reserved for this run')\n"
+     "    p.add_argument('--union-port-order', nargs=8, type=int, help='Physical ports in hosts order')"),
+    ("    args.share = args.share.resolve(strict=True)",
+     "    if args.union_port_order is None or len(set(args.union_port_order)) != 8 or min(args.union_port_order) &lt; 0:\n"
+     "        p.error('V1 needs eight distinct physical Union port IDs in --hosts order')\n"
+     "    args.share = args.share.resolve(strict=True)"),
+])
+
+patch(root / "tests/run_dispatch_pair_ep64.py", [
+    ('            base = ds.SymmBuffer(group, num_max_tokens_per_rank=1024, **model)',
+     '            need(cfg.get("union_mode") == "v1", "Missing V1 launch mode")\n'
+     '            ports = cfg["union_port_ids"]\n'
+     '            base = ds.SymmBuffer(group, num_max_tokens_per_rank=1024, union_port_ids=ports, **model)\n'
+     '            need(base._union_port_ids == tuple(ports), "V1 buffer did not receive Union mapping")'),
+    ('                stats = torch.zeros(local_experts, dtype=torch.int32, device=case.y.device)',
+     '                need(case.buffer._union_port_ids == tuple(ports), "V1 case did not inherit Union mapping")\n'
+     '                stats = torch.zeros(local_experts, dtype=torch.int32, device=case.y.device)'),
+    ('dict(rank=rank, bf16_equal=True, expert_counts=counts, mte_expert_counts=expected_counts,',
+     'dict(rank=rank, union_mode="v1", bf16_equal=True, expert_counts=counts, mte_expert_counts=expected_counts,'),
+    ('need(validation["rank"] == rank and validation["bf16_equal"] is True and',
+     'need(validation["rank"] == rank and validation.get("union_mode") == "v1" and validation["bf16_equal"] is True and'),
+    ('wheel_sha=cfg["wheel_sha"], backend="urma", mte_reference="correctness only",',
+     'wheel_sha=cfg["wheel_sha"], backend="urma", mte_reference="correctness only",\n'
+     '                          union_mode=cfg["union_mode"], union_port_ids=cfg["union_port_ids"],'),
+])
+PY
+
+git -C "$SRC" add scripts/region_x_urma/run_once.py tests/run_dispatch_pair_ep64.py
+git -C "$SRC" -c user.name="Region X runner" -c user.email=region-x@example.invalid \
+  -c commit.gpgsign=false commit -m "Pass POD Union V1 port mapping through Region X runner"
+"$X_PY" -I -B "$SRC/scripts/region_x_urma/run_once.py" \
+  --seal-wheel "$WHEEL" --output "$BUNDLE"
+printf 'BUNDLE=%s\nENV_SCRIPT=%s\n' "$BUNDLE" "$ENV_SCRIPT"
+~~~
+
+## 3. 在预约协调宿主机预演并启动
+
+在协调宿主机新 shell 填入上一步的 STAGE 和本轮预约的三个值。以下先做一次 prepare-only，生成的预演 RUN 不启动 NPU。进入窗口时运行最后一条正式命令。launcher 会用同一个新 RUN 并行启动 8 台容器并完成设备门禁。
 
 ~~~bash
 set -euo pipefail
-SRC=$(mktemp -d)
-git init -q "$SRC/repo"
-git -C "$SRC/repo" remote add origin https://gitcode.com/Yancy_/exp.git
-git -C "$SRC/repo" fetch --no-tags origin \
-  refs/heads/codex/ds-urma-combine-multi-ep:refs/remotes/origin/urma-base \
-  refs/heads/codex/ds-pod-union-4x4:refs/remotes/origin/urma-v2
-git -C "$SRC/repo" worktree add --detach "$SRC/base" 89a9d6efc78f162c716d3753f297d87b0a8a523c
-git -C "$SRC/repo" worktree add --detach "$SRC/v2" ab6596e6c017f8db979e613e9fee9c606c8325d8
-git -C "$SRC/base" rev-parse HEAD
-git -C "$SRC/v2" rev-parse HEAD
-printf 'BASE=%s\nV2=%s\n' "$SRC/base" "$SRC/v2"
+SHARE=/mnt/share/ep64-flash-region-x
+STAGE='&lt;第 1 步输出的共享盘 STAGE&gt;'
+HOSTS='&lt;本轮共享盘 hosts 文件&gt;'
+PORT='&lt;本轮预约端口&gt;'
+read -r -a PORT_ORDER &lt;&lt;&lt; '&lt;按 HOSTS 顺序填写的 8 个实际端口 ID&gt;'
+BUNDLE="$STAGE/bundle"
+ENV_SCRIPT="$STAGE/ascend_env_wrapper.sh"
+ARGS=(--share "$SHARE" --hosts "$HOSTS" --port "$PORT"
+      --ascend-env "$ENV_SCRIPT" --union-port-order "${PORT_ORDER[@]}")
+# 需要时给 ARGS 追加 --ssh-hosts，或本轮已批准的 --allow-alarm-node。
+python3 -B "$BUNDLE/run_once.py" "${ARGS[@]}" --prepare-only
 ~~~
 
-A/B 两个提交使用相同的 DeepJIT 和 magic_enum gitlink。构建时可以复用与 gitlink 核对过的依赖快照。Git 拉取、依赖准备和 wheel 构建在预约前完成。
-
-## 预约前构建并验收双版本包
-
-复用两个提交里的 scripts/build_dispatch_pair_ep64_x.sh。它会把固定提交导出到临时构建树，再应用 shim_compat 和 P257 的 aclnnGemmSyrkGetWorkspaceSize cubeMathType 兼容改动。保持两个源码 worktree 干净。
-
-在匹配 X 的 CPython 3.12、Linux aarch64、CANN P257 和 torch_npu 环境加载 CANN 后执行下面两条构建命令。SRC 是上一步检出的两个 worktree 的父目录，X_PY 是目标 Python 的绝对路径，DONOR 是带 pinned DeepJIT、magic_enum 和 shim_compat 的已验证 P257 构建树，ART 是新的交付目录。
+预演通过、预约窗口开始后，在同一个宿主机 shell 执行正式启动段。
 
 ~~~bash
-mkdir -p -- "$ART"
-bash "$SRC/base/scripts/build_dispatch_pair_ep64_x.sh" "$X_PY" "$ART/base-wheel" "$DONOR"
-bash "$SRC/v2/scripts/build_dispatch_pair_ep64_x.sh" "$X_PY" "$ART/v2-wheel" "$DONOR"
+LOG="$SHARE/combine-urma-runs/union-v1-launcher-$(date -u +%Y%m%dT%H%M%SZ).log"
+setsid nohup python3 -u -B "$BUNDLE/run_once.py" "${ARGS[@]}" &gt;"$LOG" 2&gt;&amp;1 &lt;/dev/null &amp;
+printf 'LOG=%s\n' "$LOG"
 ~~~
 
-1. 记录各自的完整提交、wheel SHA 和构建回执。A、B 即使 wheel 文件同名，也分别存放。封存时把两个 wheel、runner、运行时加载脚本和 run_x.sh 一起放进共享盘。解包和 JIT 缓存按 wheel SHA 与目标运行时隔离。
-2. 用正式启动环境分别导入两版的 deep_gemm 和 deep_gemm._C，回执记录实际加载的扩展路径、wheel SHA 和 libstdc++ 来源，验证 CXXABI_1.3.15 兼容。提前从同一入口跑 prepare-only，检查 manifest 里有两个 wheel、六档、rank_hosts 和 union_port_ids。原生导入检查单独执行。
-3. 在预约窗口内只做一次并行设备门禁，再用独立 worker 进程顺序运行 A、B。每版一次建链、顺序跑六档，切换时等上一个 worker 退出。每个 worker 复核实际导入路径和 wheel SHA。B 以 JIT 的 pod_union_phases=True 或同等运行证据确认真正进入两阶段，并保留回执。
+预演检查 manifest 的 wheel_commit、union_mode 和 union_port_ids。预期 wheel_commit 为 ab6596e6c017f8db979e613e9fee9c606c8325d8，union_mode 为 v1，8 个端口各展开 8 次。正式运行跟踪到 DONE 或第一处失败。如遇 SSH 认证问题，先在协调机用本轮已有可信 SSH 目标逐台核对；现有 launcher 保持 StrictHostKeyChecking。
 
-## 性能和正确性
+## 4. 成功和回传
 
-- 只给 A/B 两个 URMA 版本计性能。每档 10 次 warmup、20 次采样、保留后 10 次。两版所有测量轮都开启同版 timer v4，使用 profiler 的 fused kernel Duration。逐轮取 64 rank 最大值，再求平均。
-- 每版每档隔离 timer buffer。设备动态计数每次发射会重置，主机 tensor 的旧事件槽可能残留。采样期间连续入队，清零和导出放在计时窗外。确认 buffer 可直接复用时取最后一发 trace，否则在独立采图调用前清零。保留 v4 分组 JSON/CSV。
-- 每档固定输入 seed、路由、权重和物理节点顺序，核对 A/B 全 64 rank BF16 位级输出、专家计数和按路由推导的跨机 CTP 行数。核对 B 的六档都进入两阶段路径。MTE 如需使用，只做正确性参考。
-- 汇总每档 A、B 的 µs 和 (B/A−1)×100%。如果差值落在采样波动内，标出对应档位。窗口允许时只对这些档补一轮 B→A。
+以 DONE 和 summary.json 的完整审计为准。预期 bs1024_balanced 下 64 份 validation.json、64 份 perf.json、64 份分组 timer JSON、64 份 cycle CSV。64 rank 的 BF16 和专家计数通过；全组 CTP 行数为 344,064，合计 3,523,215,360 B。回传 RUN、summary.json 路径和 rank_max_mean_us。
 
-## 给 X 的唯一命令
-
-交付前把下面两个路径替换成共享盘上的实际绝对路径。预约文件内含本轮节点顺序、端口、物理 Union 口映射，以及本轮明确批准的健康例外。
-
-~~~bash
-bash "&lt;已验双版本包&gt;/run_x.sh" "&lt;本轮预约文件&gt;"
-~~~
-
-X 成功后只回传 RUN 和 summary.json 路径。失败时回传失败阶段、第一条实际错误和日志路径。
+失败回传 RUN（如已生成）、首个实际错误和日志路径。先查 control/abort_*.json、launcher-logs/node_*.log，再看回执指向的容器内 worker.log。保留首轮现场。
 </pre>
   </main>
   <script>
