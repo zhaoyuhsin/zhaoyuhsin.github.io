@@ -29,6 +29,7 @@
     <p>base 89a9d6e 对 v2 ab6596e，覆盖 BS32、64、128、256、512、1024。此 Prompt 用于准备和验收双版本包。</p>
     <div class="prompt-actions">
       <button class="button primary" id="copy-prompt" type="button" hidden>复制完整 Prompt</button>
+      <a class="button" href="https://gitcode.com/Yancy_/exp/tree/codex/ds-pod-union-4x4">查看 v2 源码</a>
       <a class="button" href="files/ep64-urma-d605954-x.tar.gz" download>历史单版本包 d605954</a>
       <span id="copy-status" role="status"></span>
     </div>
@@ -41,9 +42,30 @@
 - 8 台 × 8 卡，使用 POD 实际的 8 个 Union 物理口。每个口对应连续 8 个进程组 rank。B 构造 SymmBuffer 时显式传入 union_port_ids，URMA 建链另用 rank_hosts。两份映射都按同一 rank 顺序生成，并保存到 RUN。
 - 两版用相同的节点、rank 顺序、输入、权重和路由。固定 Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL、balanced，每 rank 跑 BS32、64、128、256、512、1024。
 
+## 从 Yancy_/exp 获取 A、B 源码
+
+两个版本都已推到 https://gitcode.com/Yancy_/exp.git。在构建准备机一次取回两个分支，分别检出固定提交。若 GitCode 直连失败，在准备机使用已验证的代理执行 git fetch。
+
+~~~bash
+set -euo pipefail
+SRC=$(mktemp -d)
+git init -q "$SRC/repo"
+git -C "$SRC/repo" remote add origin https://gitcode.com/Yancy_/exp.git
+git -C "$SRC/repo" fetch --no-tags origin \
+  refs/heads/codex/ds-urma-combine-multi-ep:refs/remotes/origin/urma-base \
+  refs/heads/codex/ds-pod-union-4x4:refs/remotes/origin/urma-v2
+git -C "$SRC/repo" worktree add --detach "$SRC/base" 89a9d6efc78f162c716d3753f297d87b0a8a523c
+git -C "$SRC/repo" worktree add --detach "$SRC/v2" ab6596e6c017f8db979e613e9fee9c606c8325d8
+git -C "$SRC/base" rev-parse HEAD
+git -C "$SRC/v2" rev-parse HEAD
+printf 'BASE=%s\nV2=%s\n' "$SRC/base" "$SRC/v2"
+~~~
+
+A/B 两个提交使用相同的 DeepJIT 和 magic_enum gitlink。构建时可以复用与 gitlink 核对过的依赖快照。Git 拉取、依赖准备和 wheel 构建在预约前完成。
+
 ## 预约前把工作做完
 
-1. 在匹配 X 的 CPython 3.12、Linux aarch64、CANN P257 和 torch_npu 环境构建两份 wheel。把 wheel、提交和 SHA、共同 runner、环境加载脚本及唯一启动入口一起封存到 X 共享盘。若 v2 源码只在本地，交付方直接用已固定的本地提交构建。
+1. 在匹配 X 的 CPython 3.12、Linux aarch64、CANN P257 和 torch_npu 环境构建两份 wheel。把 wheel、提交和 SHA、共同 runner、环境加载脚本及唯一启动入口一起封存到 X 共享盘。
 2. 在目标运行时用正式入口实际导入两个 wheel 的 deep_gemm 和 deep_gemm._C，验证此前的 CXXABI_1.3.15 问题已处理。提前跑通 prepare-only，验收共享盘包、预约文件解析和版本校验。能在匹配环境预热的 JIT 提前做，缓存按 wheel SHA 和运行时隔离。
 3. 在预约窗口内只做一次并行设备门禁，再顺序运行 A 和 B。每个版本在同一会话内跑完六档，复用建链和 buffer，切版本时等待上一版退出。命令自己打印 RUN、进度、DONE 或第一条实际错误。
 
