@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Region X EP64 Combine URMA 实机验证的完整交接 Prompt。">
-  <title>X 区 EP64 Combine URMA 执行 Prompt · YuHsin</title>
+  <meta name="description" content="Region X EP64 Combine URMA base 与 POD Union 4×4 v2 的六档统测及一键交接 Prompt。">
+  <title>X 区 EP64 Combine URMA 六档统测 Prompt · YuHsin</title>
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/home.css">
   <style>
@@ -25,58 +25,44 @@
     <nav aria-label="主导航"><a href="../">首页</a><a href="../megamoe-performance/index.html#ds-converge">性能实验室</a><a href="./#ep64-urma-d605954-x">文件下载</a></nav>
   </header>
   <main class="prompt-main" id="main">
-    <h1>X 区 EP64 Combine URMA 执行 Prompt</h1>
+    <h1>X 区 EP64 Combine URMA 六档统测 Prompt</h1>
+    <p>base 89a9d6e 对 v2 ab6596e，覆盖 BS32、64、128、256、512、1024。此 Prompt 用于准备和验收双版本包。</p>
     <div class="prompt-actions">
       <button class="button primary" id="copy-prompt" type="button" hidden>复制完整 Prompt</button>
-      <a class="button" href="files/ep64-urma-d605954-x.tar.gz" download>下载实验包</a>
+      <a class="button" href="files/ep64-urma-d605954-x.tar.gz" download>历史单版本包 d605954</a>
       <span id="copy-status" role="status"></span>
     </div>
-    <pre class="prompt-body" id="prompt">请负责在 Region X 的本轮预约窗口内，跑一次 MegaMoE EP64 Combine URMA 实验，并跟到审计完成或定位第一处失败。
+    <pre class="prompt-body" id="prompt">请准备一次 Region X 真实 POD Union EP64 的两版本 URMA 性能统测。目标是在预约窗口前完成构建、封存和运行时验收，X agent 到窗口只执行一条命令并回传结果。
 
-## 实验信息
+## 固定版本和拓扑
 
-- 目标是验证真实跨机 Combine URMA 的正确性，拿到整核耗时和 timer v4 trace。
-- 固定源码和 wheel 提交 d605954d9dd54fa032ea90eb8544383aff09d353。
-- 固定 8 台 × 8 卡，Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL，单跑 BS1024 balanced。
-- 实验包已封存 wheel、runner、launcher 和校验清单。发布版 wheel 已在 Linux aarch64 环境通过原生扩展加载检查，公开包已验证下载校验和 --prepare-only。X 区 64 卡实机验证由本次运行完成。
+- A / base：codex/ds-urma-combine-multi-ep，提交 89a9d6efc78f162c716d3753f297d87b0a8a523c。走原有全互拉，Combine 开 URMA。
+- B / v2：codex/ds-pod-union-4x4，提交 ab6596e6c017f8db979e613e9fee9c606c8325d8。走 Union 4×4 两阶段 Dispatch 和 Combine，Combine 同样开 URMA。
+- 8 台 × 8 卡，使用 POD 实际的 8 个 Union 物理口。每个口对应连续 8 个进程组 rank。B 构造 SymmBuffer 时显式传入 union_port_ids，URMA 建链另用 rank_hosts。两份映射都按同一 rank 顺序生成，并保存到 RUN。
+- 两版用相同的节点、rank 顺序、输入、权重和路由。固定 Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL、balanced，每 rank 跑 BS32、64、128、256、512、1024。
 
-## 执行
+## 预约前把工作做完
 
-先从本轮预约确认协调宿主机、8 个按节点顺序排列的容器 IPv4 和预约端口。HOSTS 填共享盘上已有的八行 IPv4 文件绝对路径。若预约只给了 IP 清单，在共享盘写成一行一个 IP，保持原顺序。PORT 填本轮已预约端口。
+1. 在匹配 X 的 CPython 3.12、Linux aarch64、CANN P257 和 torch_npu 环境构建两份 wheel。把 wheel、提交和 SHA、共同 runner、环境加载脚本及唯一启动入口一起封存到 X 共享盘。若 v2 源码只在本地，交付方直接用已固定的本地提交构建。
+2. 在目标运行时用正式入口实际导入两个 wheel 的 deep_gemm 和 deep_gemm._C，验证此前的 CXXABI_1.3.15 问题已处理。提前跑通 prepare-only，验收共享盘包、预约文件解析和版本校验。能在匹配环境预热的 JIT 提前做，缓存按 wheel SHA 和运行时隔离。
+3. 在预约窗口内只做一次并行设备门禁，再顺序运行 A 和 B。每个版本在同一会话内跑完六档，复用建链和 buffer，切版本时等待上一版退出。命令自己打印 RUN、进度、DONE 或第一条实际错误。
 
-如果宿主机 SSH 目标和容器 IP 不同，给启动命令追加 --ssh-hosts &lt;同序的八个可信 SSH 目标文件&gt;。使用已有的 SSH 认证和 deepep_test 容器。健康门禁按默认八卡健康、八卡空闲执行。只有本轮明确批准了单节点 Alarm 例外，才加 --allow-alarm-node &lt;节点序号&gt;。
+## 性能和正确性
 
-在协调宿主机填好变量后执行。一个会话负责一个 RUN，启动前确认同一预约没有另一会话在跑。
+- 只给 A/B 两个 URMA 版本计性能。每档 10 次 warmup、20 次采样、保留后 10 次。两版所有测量轮都开启同版 timer v4，使用 profiler 的 fused kernel Duration。逐轮取 64 rank 最大值，再求平均。
+- 同一轮保留 timer JSON/CSV。能从最后一发已计时调用导出就直接用，导出放在计时窗口外。
+- 每档核对全 64 rank 的 BF16 输出、专家计数和按路由推导的跨机 CTP 行数。核对 B 的六档实际进入两阶段路径。MTE 如需使用，只做正确性参考。
+- 汇总每档 A、B 的 µs 和 (B/A−1)×100%。如果差值落在采样波动内，标出对应档位。窗口允许时只对这些档补一轮 B→A。
+
+## 给 X 的唯一命令
+
+交付前把下面两个路径替换成共享盘上的实际绝对路径。预约文件内含本轮节点顺序、端口、物理 Union 口映射，以及本轮明确批准的健康例外。
 
 ~~~bash
-(
-  set -euo pipefail
-  HOSTS='&lt;本轮共享盘上的八节点 IPv4 文件绝对路径&gt;'
-  PORT='&lt;本轮预约端口&gt;'
-  SHARE=/mnt/share/ep64-flash-region-x
-  NAME=ep64-urma-d605954-x
-
-  mkdir -p "$SHARE/artifacts-timer"
-  STAGE=$(mktemp -d "$SHARE/artifacts-timer/.$NAME.XXXXXX")
-  PACKAGE="$STAGE/$NAME.tar.gz"
-  curl -fL --retry 3 \
-    "https://zhaoyuhsin.github.io/downloads/files/$NAME.tar.gz" \
-    -o "$PACKAGE"
-  printf '%s  %s\n' \
-    '6827f773c0859b1fae8dbe97f48ce55bba3deee33866b13af49306a5ff7cb225' \
-    "$PACKAGE" | sha256sum -c -
-  tar -xzf "$PACKAGE" -C "$STAGE"
-  python3 "$STAGE/$NAME/run_once.py" --share "$SHARE" --hosts "$HOSTS" --port "$PORT"
-)
+bash "&lt;已验双版本包&gt;/run_x.sh" "&lt;本轮预约文件&gt;"
 ~~~
 
-## 跟进和交付
-
-- 看到 RUN= 就先回传目录。后续在 READY、首个失败或审计完成时更新进度。
-- 一个 RUN 同时收两份数据。整核耗时来自 URMA timer-off profiler，10 次 warmup、20 次采样、保留后 10 次。主指标 rank_max_mean_us 是逐轮取 64 rank 最大值再求均值。另采 timer v4 热态 trace，测量发之前入队 4 发 timer-off，第 35 发打开 timer，预期 64 份 trace JSON 和 64 份 trace CSV。
-- MTE 只用于 BF16 和专家计数正确性对照。汇报 URMA 的绝对耗时，trace 的 KERNEL_TIMING 按独立口径报告。
-- 成功以 DONE 和完整 summary.json 为准。回传 RUN、summary 路径、rank_max_mean_us、rank_min_mean_us、ctp_rows、ctp_bytes 和 trace 文件数。
-- 失败时回传 RUN（如已生成）、失败阶段、第一条实际错误和日志路径。优先看 launcher-logs/node_*.log、control/abort_*.json 和回执指定的 worker.log，保留首轮现场。
+X 成功后只回传 RUN 和 summary.json 路径。失败时回传失败阶段、第一条实际错误和日志路径。
 </pre>
   </main>
   <script>
