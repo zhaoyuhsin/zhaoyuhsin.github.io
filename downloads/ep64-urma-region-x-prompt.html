@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Region X EP64 POD Union V4 六档性能和 timer 采集。">
-  <title>X 区 EP64 Union V4 执行 Prompt · YuHsin</title>
+  <meta name="description" content="Region X EP64 POD Union V5 六档性能和 timer 采集。">
+  <title>X 区 EP64 Union V5 执行 Prompt · YuHsin</title>
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/home.css">
   <style>
@@ -25,28 +25,29 @@
     <nav aria-label="主导航"><a href="../">首页</a><a href="../megamoe-performance/index.html#ds-converge">性能实验室</a><a href="./#ep64-urma-d605954-x">文件下载</a></nav>
   </header>
   <main class="prompt-main" id="main">
-    <h1>X 区 EP64 Union V4 执行 Prompt</h1>
-    <p>预构建 wheel · 一条命令跑 V4 · BS1024 至 BS32</p>
+    <h1>X 区 EP64 Union V5 执行 Prompt</h1>
+    <p>预构建 wheel · 一条命令跑 V5 · BS1024 至 BS32</p>
     <div class="prompt-actions">
       <button class="button primary" id="copy-prompt" type="button" hidden>复制完整 Prompt</button>
-      <a class="button" href="files/region-x-ep64-union-v2-v4-7d51546.zip" download>下载 V2 → V4 封存包</a>
+      <a class="button" href="files/region-x-ep64-union-v2-v5-307b83d.zip" download>下载 V2 → V5 封存包</a>
+      <a class="button" href="files/region-x-ep64-union-v2-v4-7d51546.zip" download>历史 V2 → V4 包</a>
       <a class="button" href="files/region-x-ep64-union-v2-v3-97577e8.zip" download>历史 V2 → V3 包</a>
       <a class="button" href="files/ep64-urma-d605954-x.tar.gz" download>历史单版本包 d605954</a>
-      <a class="button" href="ep64-urma-region-x-v5-preview.html">V5 交接预览 · 暂缓实跑</a>
+      <a class="button" href="ep64-urma-region-x-v5-preview.html">历史 V5 预览（f6b4e3a）</a>
       <span id="copy-status" role="status"></span>
     </div>
-    <pre class="prompt-body" id="prompt"># Region X EP64 Union V4
+    <pre class="prompt-body" id="prompt"># Region X EP64 Union V5
 
-请在协调宿主机、同一预约窗口跑一次 V4。源码提交 7d51546a99e1ff4c129c272e2b110d33f44c5103。V4 保留原版 M-block 数及每块有效 token 数，按相邻同通信组的块切段。
+请在协调宿主机、同一预约窗口跑一次 V5。源码提交 307b83dc62f78d19be43fa0a7e9cdfd11709ef0a。V5 复用 48 槽 ring。BS512、1024 优先完成组内 Dispatch，再暂停未发完的组内 Combine，转去组间 Dispatch，最后按 C1、C2 收尾。小批混合块和超容量用例沿用 V4 的有界调度。本版每个 AIV1 排空自己的 MTE 和 URMA 后即可换组，卡内泳道可以错相。
 
 Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL。64 rank，8 台 × 8 卡。每 rank BS1024 → 512 → 256 → 128 → 64 → 32，六档都是 balanced。
 
 使用本轮共享盘上的 hosts 文件和预约端口，填入与 hosts 顺序一致的 8 个真实 Union 物理口 ID。口 ID 为互异整数。如果容器地址与 SSH 目标不同，在同一条命令的口 ID 后加 --ssh-hosts 和对应的共享盘文件。健康例外只使用本轮已明确批准的参数。
 
-下面整块是唯一的启动命令。脚本下载并校验含 wheel 的封存包，在本机 deepep_test 容器里导入原生扩展，看到 C_OK 后启动 V4。wheel 已在 Linux aarch64、CPython 3.12.13、CANN 9.3.0.P257 环境构建并导入通过。封存 launcher 的单跑 V4 及可选 V2→V4 预演均通过。
+下面整块是唯一的启动命令。脚本下载并校验含 wheel 的封存包，在本机 deepep_test 容器里导入原生扩展，看到 C_OK 后启动 V5。wheel 已在 Linux aarch64、CPython 3.12.13、CANN 9.3.0.P257 环境构建并导入通过。封存 launcher 的单跑 V5 及可选 V2→V5 预演均通过。
 
 
-bash -s -- "&lt;本轮 hosts 文件&gt;" "&lt;本轮预约端口&gt;" "&lt;口0&gt;" "&lt;口1&gt;" "&lt;口2&gt;" "&lt;口3&gt;" "&lt;口4&gt;" "&lt;口5&gt;" "&lt;口6&gt;" "&lt;口7&gt;" &lt;&lt;'REGION_X_V4'
+bash -s -- "&lt;本轮 hosts 文件&gt;" "&lt;本轮预约端口&gt;" "&lt;口0&gt;" "&lt;口1&gt;" "&lt;口2&gt;" "&lt;口3&gt;" "&lt;口4&gt;" "&lt;口5&gt;" "&lt;口6&gt;" "&lt;口7&gt;" &lt;&lt;'REGION_X_V5'
 set -euo pipefail
 HOSTS=$1
 PORT=$2
@@ -54,14 +55,14 @@ shift 2
 PORT_ORDER=("${@:1:8}")
 shift 8
 SHARE=/mnt/share/ep64-flash-region-x
-NAME=region-x-ep64-union-v2-v4-7d51546.zip
-ZIP_SHA=f320b712e7d3c7aa5cc6ab65c876a49cd6c3fba2c895bfbef6f1ad4521fa1795
-MANIFEST_SHA=d35b49585057061d7917e46e450a8da84d1f1d597724b5f0bf2505b87df59618
+NAME=region-x-ep64-union-v2-v5-307b83d.zip
+ZIP_SHA=b5e297be57b7ca3b01cece9c381ece1f84c8c63e75180be742d1c1b64efbbb54
+MANIFEST_SHA=b92f2191c0da04ae72f939c6e5f45c2da5c5e9062dcf5acebdec60fc5733ce2b
 BASE="$SHARE/artifacts-timer"
-STAGE="$BASE/union-v2-v4-7d51546-${ZIP_SHA:0:12}"
+STAGE="$BASE/union-v2-v5-307b83d-${ZIP_SHA:0:12}"
 mkdir -p -- "$BASE"
 if [[ ! -d "$STAGE" ]]; then
-    TMP=$(mktemp -d "$BASE/.union-v4.XXXXXX")
+    TMP=$(mktemp -d "$BASE/.union-v5.XXXXXX")
     ZIP="$TMP/$NAME"
     check_zip() { printf '%s  %s\n' "$ZIP_SHA" "$ZIP" | sha256sum -c -; }
     if ! curl -fLsS --connect-timeout 5 --max-time 30 \
@@ -83,10 +84,10 @@ docker exec deepep_test bash -eo pipefail -c '
     site=/usr/local/python3.12.13/lib/python3.12/site-packages
     export LD_LIBRARY_PATH="$site/torch/lib:$site/torch_npu/lib:${LD_LIBRARY_PATH:-}"
     exec /deepep-test/timer-env-main/bin/python -I -B "$1/verify_x_native.py" "$1/bundle"
-' region-x-v4 "$STAGE"
+' region-x-v5 "$STAGE"
 bash "$STAGE/run_x.sh" --share "$SHARE" --hosts "$HOSTS" --port "$PORT" \
     --union-port-order "${PORT_ORDER[@]}" "$@"
-REGION_X_V4
+REGION_X_V5
 
 同一 RUN 采性能和 trace。每档做 MTE 对拍，检查 64 rank 的 BF16、专家计数、实际模式和跨机 CTP 行数。性能用 timer-off profiler 的 fused kernel Duration，10 发 warmup、20 发采样、保留后 10 发，逐发取 64 rank 最大值再求均值。单独第 35 发采 timer v4，六档共生成 384 份 trace JSON 和 384 份 CSV。
 
