@@ -29,6 +29,7 @@
     <p>同一个 wheel · V2 跑完再跑 V3 · 每版六档降序</p>
     <div class="prompt-actions">
       <button class="button primary" id="copy-prompt" type="button" hidden>复制完整 Prompt</button>
+      <a class="button" href="files/region-x-ep64-union-v2-v3-97577e8.zip" download>下载 V2 → V3 交接包</a>
       <a class="button" href="files/ep64-urma-d605954-x.tar.gz" download>历史单版本包 d605954</a>
       <span id="copy-status" role="status"></span>
     </div>
@@ -40,25 +41,55 @@
 
 ## 0. 准备输入
 
-- 源码交接包 region-x-ep64-union-v2-v3-97577e8.zip，由交付方经约定渠道放到 X 共享盘。包内有固定提交的 Git bundle、构建封存脚本和一条命令的启动入口。GitCode 分支当前的旧提交只包含 V1；这轮从交接包获取固定源码。
+- 源码交接包从个人网站下载，文件名为 region-x-ep64-union-v2-v3-97577e8.zip。下面的脚本会校验后把它放到 X 共享盘的 handoff 目录，并在网站直连失败时尝试 GitHub API。包内有固定提交的 Git bundle、构建封存脚本和唯一启动入口。
 - HOSTS 是本轮共享盘上的 8 行 IPv4，顺序就是 node rank 0–7；首行是协调节点。
 - PORT 是本轮预约端口。UNION PORT ORDER 是与 HOSTS 同序的 8 个实际、互异的物理口整数 ID，每口对应连续 8 个 rank。SSH 目标和容器 IP 不同时，额外使用同序的 --ssh-hosts。
 - 现有 P257 成功构建树作为 DONOR。旧预约的端口、健康例外不沿用；本轮例外按已批准配置传 --allow-alarm-node。
 
 ## 1. 预约前在协调容器构建并封存
 
-在 deepep_test 容器里执行。从交接包构建一次 wheel，脚本使用仓库已有的 P257 构建入口处理 shim 和 host 兼容补丁，加载上次跑通的 CANN sysroot 库，再验证 deep_gemm._C 能从新 wheel 导入。只有看到 C_OK 和 PREPARED_STAGE 才认为封存成功。
+在 deepep_test 容器里执行。脚本先下载并校验交接包，再构建一次 wheel，脚本使用仓库已有的 P257 构建入口处理 shim 和 host 兼容补丁，加载上次跑通的 CANN sysroot 库，再验证 deep_gemm._C 能从新 wheel 导入。只有看到 C_OK 和 PREPARED_STAGE 才认为封存成功。
 
 ~~~bash
 set -eo pipefail
 SHARE=/mnt/share/ep64-flash-region-x
-KIT_ZIP='&lt;收到的交接 ZIP 绝对路径&gt;'
+NAME=region-x-ep64-union-v2-v3-97577e8.zip
+SHA=0482aff32313d85e3eb89824e42642fb5f13d95990818dabb090b2dcb84030b6
+KIT_ZIP="$SHARE/handoff/$NAME"
+mkdir -p "$SHARE/artifacts-timer" "$SHARE/handoff"
+
+if [[ ! -f "$KIT_ZIP" ]]; then
+  TMP_ZIP=$(mktemp "$SHARE/handoff/.union-v2-v3.XXXXXX")
+  trap 'rm -f -- "$TMP_ZIP"' EXIT
+  if ! curl -fLsS --connect-timeout 5 --max-time 20 \
+      "https://zhaoyuhsin.github.io/downloads/files/$NAME" -o "$TMP_ZIP" ||
+      ! printf '%s  %s\n' "$SHA" "$TMP_ZIP" | sha256sum -c -; then
+    python3 - "$TMP_ZIP" "$NAME" &lt;&lt;'PY'
+import base64
+import json
+from pathlib import Path
+import sys
+from urllib.request import Request, urlopen
+
+target, name = sys.argv[1:]
+api = f"https://api.github.com/repos/zhaoyuhsin/zhaoyuhsin.github.io/contents/downloads/files/{name}?ref=main"
+request = Request(api, headers={"Accept": "application/vnd.github+json", "User-Agent": "Region-X-handoff"})
+with urlopen(request, timeout=30) as response:
+    record = json.load(response)
+assert record["encoding"] == "base64", "GitHub API did not return the expected archive encoding"
+Path(target).write_bytes(base64.b64decode("".join(record["content"].split()), validate=True))
+PY
+  fi
+  printf '%s  %s\n' "$SHA" "$TMP_ZIP" | sha256sum -c -
+  mv -n -- "$TMP_ZIP" "$KIT_ZIP"
+  rm -f -- "$TMP_ZIP"
+  trap - EXIT
+fi
+printf '%s  %s\n' "$SHA" "$KIT_ZIP" | sha256sum -c -
+
 DONOR=/deepep-test/ds-timer-build/main-timer
-mkdir -p "$SHARE/artifacts-timer"
 KIT=$(mktemp -d "$SHARE/artifacts-timer/.union-v2-v3-kit.XXXXXX")
 STAGE="$SHARE/artifacts-timer/union-v2-v3-97577e8-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-printf '%s  %s\n' \
-  '0482aff32313d85e3eb89824e42642fb5f13d95990818dabb090b2dcb84030b6' "$KIT_ZIP" | sha256sum -c -
 python3 -m zipfile -e "$KIT_ZIP" "$KIT"
 bash "$KIT/prepare_x.sh" "$STAGE" "$DONOR"
 ~~~
