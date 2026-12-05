@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Region X EP64 POD Union V2 顺序运行到 V3 的同 wheel 六档测试手册。">
-  <title>X 区 EP64 Union V2 → V3 执行 Prompt · YuHsin</title>
+  <meta name="description" content="Region X EP64 POD Union V4 六档性能和 timer 采集。">
+  <title>X 区 EP64 Union V4 执行 Prompt · YuHsin</title>
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/home.css">
   <style>
@@ -25,99 +25,71 @@
     <nav aria-label="主导航"><a href="../">首页</a><a href="../megamoe-performance/index.html#ds-converge">性能实验室</a><a href="./#ep64-urma-d605954-x">文件下载</a></nav>
   </header>
   <main class="prompt-main" id="main">
-    <h1>X 区 EP64 Union V2 → V3 执行 Prompt</h1>
-    <p>同一个 wheel · V2 跑完再跑 V3 · 每版六档降序</p>
+    <h1>X 区 EP64 Union V4 执行 Prompt</h1>
+    <p>预构建 wheel · 一条命令跑 V4 · BS1024 至 BS32</p>
     <div class="prompt-actions">
       <button class="button primary" id="copy-prompt" type="button" hidden>复制完整 Prompt</button>
-      <a class="button" href="files/region-x-ep64-union-v2-v3-97577e8.zip" download>下载 V2 → V3 交接包</a>
+      <a class="button" href="files/region-x-ep64-union-v2-v4-7d51546.zip" download>下载 V2 → V4 封存包</a>
+      <a class="button" href="files/region-x-ep64-union-v2-v3-97577e8.zip" download>历史 V2 → V3 包</a>
       <a class="button" href="files/ep64-urma-d605954-x.tar.gz" download>历史单版本包 d605954</a>
       <span id="copy-status" role="status"></span>
     </div>
-    <pre class="prompt-body" id="prompt"># Region X EP64 Union V2 → V3 跑通手册
+    <pre class="prompt-body" id="prompt"># Region X EP64 Union V4
 
-同一预约、同一组 64 卡、同一份 wheel。先跑 V2，再跑 V3。两轮都按 BS1024 → 512 → 256 → 128 → 64 → 32 的顺序，六档均为 balanced。每轮独立 RUN，V2 完整审计通过后才启动 V3。只给两个 URMA 模式计性能；MTE 每档做 BF16 与专家计数对照。
+请在协调宿主机、同一预约窗口跑一次 V4。源码提交 7d51546a99e1ff4c129c272e2b110d33f44c5103。V4 保留原版 M-block 数及每块有效 token 数，按相邻同通信组的块切段。
 
-固定源码提交 97577e872bace8973d47e0e298ad25792496b328。V2 由每个 AIV1 排空后切换阶段；V3 等本 rank 的 AIV1 都排空后一起切换。两个模式使用同一份 wheel，通过 --union-sync 选择。模型为 Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL，EP64（8 台 × 8 卡，8 个真实 Union 物理口）。
+Flash H5120 / I2304 / E384 / TopK6 / shared1 / LL。64 rank，8 台 × 8 卡。每 rank BS1024 → 512 → 256 → 128 → 64 → 32，六档都是 balanced。
 
-## 0. 准备输入
+使用本轮共享盘上的 hosts 文件和预约端口，填入与 hosts 顺序一致的 8 个真实 Union 物理口 ID。口 ID 为互异整数。如果容器地址与 SSH 目标不同，在同一条命令的口 ID 后加 --ssh-hosts 和对应的共享盘文件。健康例外只使用本轮已明确批准的参数。
 
-- 源码交接包从个人网站下载，文件名为 region-x-ep64-union-v2-v3-97577e8.zip。下面的脚本会校验后把它放到 X 共享盘的 handoff 目录，并在网站直连失败时尝试 GitHub API。包内有固定提交的 Git bundle、构建封存脚本和唯一启动入口。
-- HOSTS 是本轮共享盘上的 8 行 IPv4，顺序就是 node rank 0–7；首行是协调节点。
-- PORT 是本轮预约端口。UNION PORT ORDER 是与 HOSTS 同序的 8 个实际、互异的物理口整数 ID，每口对应连续 8 个 rank。SSH 目标和容器 IP 不同时，额外使用同序的 --ssh-hosts。
-- 现有 P257 成功构建树作为 DONOR。旧预约的端口、健康例外不沿用；本轮例外按已批准配置传 --allow-alarm-node。
+下面整块是唯一的启动命令。脚本下载并校验含 wheel 的封存包，在本机 deepep_test 容器里导入原生扩展，看到 C_OK 后启动 V4。wheel 已在 Linux aarch64、CPython 3.12.13、CANN 9.3.0.P257 环境构建并导入通过。封存 launcher 的单跑 V4 及可选 V2→V4 预演均通过。
 
-## 1. 预约前在协调容器构建并封存
 
-在 deepep_test 容器里执行。脚本先下载并校验交接包，再构建一次 wheel，脚本使用仓库已有的 P257 构建入口处理 shim 和 host 兼容补丁，加载上次跑通的 CANN sysroot 库，再验证 deep_gemm._C 能从新 wheel 导入。只有看到 C_OK 和 PREPARED_STAGE 才认为封存成功。
-
-~~~bash
-set -eo pipefail
+bash -s -- "&lt;本轮 hosts 文件&gt;" "&lt;本轮预约端口&gt;" "&lt;口0&gt;" "&lt;口1&gt;" "&lt;口2&gt;" "&lt;口3&gt;" "&lt;口4&gt;" "&lt;口5&gt;" "&lt;口6&gt;" "&lt;口7&gt;" &lt;&lt;'REGION_X_V4'
+set -euo pipefail
+HOSTS=$1
+PORT=$2
+shift 2
+PORT_ORDER=("${@:1:8}")
+shift 8
 SHARE=/mnt/share/ep64-flash-region-x
-NAME=region-x-ep64-union-v2-v3-97577e8.zip
-SHA=0482aff32313d85e3eb89824e42642fb5f13d95990818dabb090b2dcb84030b6
-KIT_ZIP="$SHARE/handoff/$NAME"
-mkdir -p "$SHARE/artifacts-timer" "$SHARE/handoff"
-
-if [[ ! -f "$KIT_ZIP" ]]; then
-  TMP_ZIP=$(mktemp "$SHARE/handoff/.union-v2-v3.XXXXXX")
-  trap 'rm -f -- "$TMP_ZIP"' EXIT
-  if ! curl -fLsS --connect-timeout 5 --max-time 20 \
-      "https://zhaoyuhsin.github.io/downloads/files/$NAME" -o "$TMP_ZIP" ||
-      ! printf '%s  %s\n' "$SHA" "$TMP_ZIP" | sha256sum -c -; then
-    python3 - "$TMP_ZIP" "$NAME" &lt;&lt;'PY'
-import base64
-import json
-from pathlib import Path
-import sys
-from urllib.request import Request, urlopen
-
-target, name = sys.argv[1:]
-api = f"https://api.github.com/repos/zhaoyuhsin/zhaoyuhsin.github.io/contents/downloads/files/{name}?ref=main"
-request = Request(api, headers={"Accept": "application/vnd.github+json", "User-Agent": "Region-X-handoff"})
-with urlopen(request, timeout=30) as response:
-    record = json.load(response)
-assert record["encoding"] == "base64", "GitHub API did not return the expected archive encoding"
-Path(target).write_bytes(base64.b64decode("".join(record["content"].split()), validate=True))
-PY
-  fi
-  printf '%s  %s\n' "$SHA" "$TMP_ZIP" | sha256sum -c -
-  mv -n -- "$TMP_ZIP" "$KIT_ZIP"
-  rm -f -- "$TMP_ZIP"
-  trap - EXIT
+NAME=region-x-ep64-union-v2-v4-7d51546.zip
+ZIP_SHA=f320b712e7d3c7aa5cc6ab65c876a49cd6c3fba2c895bfbef6f1ad4521fa1795
+MANIFEST_SHA=d35b49585057061d7917e46e450a8da84d1f1d597724b5f0bf2505b87df59618
+BASE="$SHARE/artifacts-timer"
+STAGE="$BASE/union-v2-v4-7d51546-${ZIP_SHA:0:12}"
+mkdir -p -- "$BASE"
+if [[ ! -d "$STAGE" ]]; then
+    TMP=$(mktemp -d "$BASE/.union-v4.XXXXXX")
+    ZIP="$TMP/$NAME"
+    check_zip() { printf '%s  %s\n' "$ZIP_SHA" "$ZIP" | sha256sum -c -; }
+    if ! curl -fLsS --connect-timeout 5 --max-time 30 \
+        "https://zhaoyuhsin.github.io/downloads/files/$NAME" -o "$ZIP" || ! check_zip; then
+        curl -fLsS --connect-timeout 5 --max-time 30 \
+            -H 'Accept: application/vnd.github.raw+json' \
+            "https://api.github.com/repos/zhaoyuhsin/zhaoyuhsin.github.io/contents/downloads/files/$NAME?ref=main" -o "$ZIP"
+        check_zip
+    fi
+    python3 -m zipfile -e "$ZIP" "$TMP/stage"
+    (cd "$TMP/stage"; printf '%s  SHA256SUMS\n' "$MANIFEST_SHA" | sha256sum -c -; sha256sum -c SHA256SUMS)
+    mv -T -n -- "$TMP/stage" "$STAGE"
+    rm -f -- "$ZIP"
+    if [[ ! -e "$TMP/stage" ]]; then rmdir -- "$TMP"; fi
 fi
-printf '%s  %s\n' "$SHA" "$KIT_ZIP" | sha256sum -c -
+(cd "$STAGE"; printf '%s  SHA256SUMS\n' "$MANIFEST_SHA" | sha256sum -c -; sha256sum -c SHA256SUMS)
+docker exec deepep_test bash -eo pipefail -c '
+    source "$1/ascend_env_wrapper.sh"
+    site=/usr/local/python3.12.13/lib/python3.12/site-packages
+    export LD_LIBRARY_PATH="$site/torch/lib:$site/torch_npu/lib:${LD_LIBRARY_PATH:-}"
+    exec /deepep-test/timer-env-main/bin/python -I -B "$1/verify_x_native.py" "$1/bundle"
+' region-x-v4 "$STAGE"
+bash "$STAGE/run_x.sh" --share "$SHARE" --hosts "$HOSTS" --port "$PORT" \
+    --union-port-order "${PORT_ORDER[@]}" "$@"
+REGION_X_V4
 
-DONOR=/deepep-test/ds-timer-build/main-timer
-KIT=$(mktemp -d "$SHARE/artifacts-timer/.union-v2-v3-kit.XXXXXX")
-STAGE="$SHARE/artifacts-timer/union-v2-v3-97577e8-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-python3 -m zipfile -e "$KIT_ZIP" "$KIT"
-bash "$KIT/prepare_x.sh" "$STAGE" "$DONOR"
-~~~
+同一 RUN 采性能和 trace。每档做 MTE 对拍，检查 64 rank 的 BF16、专家计数、实际模式和跨机 CTP 行数。性能用 timer-off profiler 的 fused kernel Duration，10 发 warmup、20 发采样、保留后 10 发，逐发取 64 rank 最大值再求均值。单独第 35 发采 timer v4，六档共生成 384 份 trace JSON 和 384 份 CSV。
 
-DONOR 环境实际路径不同时用已验路径。若导入失败，保留第一条 ImportError 和构建日志。封存产物包含 wheel SHA、源码提交和 loader 使用的运行时路径。
-
-## 2. 提前预演
-
-填好第 3 节实参，在协调宿主机给同一条命令加 --prepare-only。预演只封存两个独立 manifest，不占 NPU。核对 V2/V3 的 union_sync 分别为 v2、v3，wheel SHA 相同，union_port_ids 在两个 manifest 里相同，cases 的顺序均为 bs1024_balanced、bs512_balanced、bs256_balanced、bs128_balanced、bs64_balanced、bs32_balanced。看到 PREPARED_PAIR 再交给窗口内执行。
-
-## 3. 正式窗口只执行一条命令
-
-在协调宿主机执行。两个模式依次使用同一个预约端口，V2 退出后才尝试 V3，launcher 会复查端口和设备。
-
-~~~bash
-bash "&lt;已封存 STAGE&gt;/run_x.sh" \
-  --share /mnt/share/ep64-flash-region-x \
-  --hosts "&lt;本轮共享盘 hosts 文件&gt;" --port "&lt;本轮预约端口&gt;" \
-  --union-port-order "&lt;口0&gt;" "&lt;口1&gt;" "&lt;口2&gt;" "&lt;口3&gt;" "&lt;口4&gt;" "&lt;口5&gt;" "&lt;口6&gt;" "&lt;口7&gt;"
-~~~
-
-同一条命令输出两个 RUN。每个模式只建链一次并跑完六档。每档用 profiler 计 timer-off kernel Duration，10 次 warmup、20 次采样、取后 10 次，按每轮 64 rank 的最大值求均值。单独第 35 发抓 timer v4 分组 trace。每档验证 64 rank 的 BF16、专家计数、CTP 行数和实际模式。
-
-## 4. 成功和回传
-
-成功看 PAIR_SUMMARY。该文件按降序给出两版的 rank_max_mean_us 与 (V3/V2−1)×100%，并指向两个原始 summary.json。每模式有 384 份 timer JSON 和 384 份 CSV。回传 PAIR_SUMMARY、两个 RUN 和关联的 summary.json 路径。
-
-失败时回传卡住的模式、RUN（如已生成）、首条真实错误与日志路径。先看 PAIR_DIR 下的 v2.log 或 v3.log，再看对应 RUN 的 control/abort_*.json 和 launcher-logs。V2 失败时入口会停止并保留该轮现场。
+成功以 DONE 为准。回传 RUN、summary.json 和六档 rank_max_mean_us。失败回传阶段、首条实际错误和日志路径，保留 RUN。启动前失败时回传 C_OK 或下载校验前后的错误。
 </pre>
   </main>
   <script>
