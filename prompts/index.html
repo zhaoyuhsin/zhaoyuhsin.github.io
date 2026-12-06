@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="YuHsin 的 Region X MegaMoE 实验 Prompt，包括 EP64 性能对照、V5 统测和正确性诊断。">
+  <title>实验 Prompt · YuHsin</title>
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/home.css">
+  <style>
+    .site-header nav { flex-wrap: wrap; gap: .5rem 1rem; font-size: .94rem; }
+    main { max-width: 1000px; padding-bottom: 3rem; font-size: 1.067rem; }
+    .page-heading { padding: clamp(2rem, 7vw, 4rem) 0 1.5rem; }
+    .page-heading h1 { margin: 0 0 .65rem; }
+    .page-heading p, .prompt-item p, .version { color: var(--muted); }
+    .prompt-list { list-style: none; margin: 0; padding: 0; }
+    .prompt-item { padding: 1.25rem 0; border-top: 1px solid var(--line); }
+    .prompt-item h3 { margin: 0 0 .3rem; font-size: 1.2rem; }
+    .prompt-item p { margin: .25rem 0 .6rem; }
+    .prompt-item a { color: var(--accent); text-decoration: underline; text-underline-offset: .18rem; }
+    .version { font-size: .94rem; }
+    section + section { margin-top: 1.6rem; }
+    @media (max-width: 440px) { .site-header { flex-wrap: wrap; gap: .65rem 1rem; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <header class="site-header">
+    <a class="brand" href="../"><span class="mark" aria-hidden="true">YH</span>YuHsin</a>
+    <nav aria-label="主导航">
+      <a href="../">首页</a>
+      <a href="./" aria-current="page">实验 Prompt</a>
+      <a href="../downloads/">文件下载</a>
+    </nav>
+  </header>
+  <main id="main">
+    <header class="page-heading">
+      <h1>实验 Prompt</h1>
+      <p>按测试任务查找可转发给 X Agent 的命令、实验包和回传要求。</p>
+    </header>
+    <section aria-labelledby="performance">
+      <h2 id="performance">性能测试</h2>
+      <ul class="prompt-list">
+        <li class="prompt-item">
+          <h3><a href="../downloads/ep64-bs256-m128-region-x-prompt.html">EP64 BS256 · mix0 与 M128 对照</a></h3>
+          <p>同一组 POD 64 卡做 balanced A/B，采 p50、p95、BF16 对拍和 timer v4。<span class="version">候选 <code>d1815e5</code></span></p>
+        </li>
+        <li class="prompt-item">
+          <h3><a href="../downloads/ep64-urma-region-x-prompt.html">EP64 V5 · 六档修复版统测</a></h3>
+          <p>BS1024 到 BS32，逐档先对拍，再采整核性能和热态 trace。</p>
+          <a class="version" href="../downloads/ep64-urma-region-x-v5-99f5b0b.html">固定版本 <code>99f5b0b</code></a>
+        </li>
+      </ul>
+    </section>
+    <section aria-labelledby="diagnostics">
+      <h2 id="diagnostics">正确性与打点</h2>
+      <ul class="prompt-list">
+        <li class="prompt-item">
+          <h3><a href="../downloads/ep64-urma-region-x-v5-nop.html">EP64 V5 NOP · BS1024 正确性诊断</a></h3>
+          <p>核对 BF16 输出和跨机写回行数。<span class="version">版本 <code>5284e9b</code></span></p>
+        </li>
+        <li class="prompt-item">
+          <h3><a href="../downloads/files/region-x-timer-v4-prompt-20261204-1220.txt">EP64 DS + Timer v4 · 单次采图</a></h3>
+          <p>采第 35 发热态 trace。<span class="version">启动器 <code>8631746</code> · 纯文本</span></p>
+        </li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

@@ -22,88 +22,88 @@
   <a class="skip" href="#main">跳到正文</a>
   <header class="site-header">
     <a class="brand" href="../"><span class="mark" aria-hidden="true">YH</span><span>YuHsin<span class="brand-note"> / 个人工作台</span></span></a>
-    <nav aria-label="主导航"><a href="../">首页</a><a href="../megamoe-performance/index.html#ds-converge">性能实验室</a><a href="./#ep64-bs256-m128-region-x">文件下载</a></nav>
+    <nav aria-label="主导航"><a href="../">首页</a><a href="../prompts/">实验 Prompt</a><a href="../megamoe-performance/index.html#ds-converge">性能实验室</a><a href="./#ep64-bs256-m128-region-x">文件下载</a></nav>
   </header>
   <main class="prompt-main" id="main">
     <h1>X 区 EP64 BS256 M128 对照 Prompt</h1>
-    <p>同一组 POD 64 卡，按 mix0 → M128 → M128 → mix0 对照。预约前先构建并验证 P257 wheel，预约窗口内启动一次。</p>
+    <p>同一组 POD 64 卡，按 mix0 → M128 → M128 → mix0 对照。P257 wheel 已封存。预约窗口内复制整段命令，填入本轮预约参数后运行一次。</p>
     <div class="prompt-actions">
       <button class="button primary" id="copy-prompt" type="button" hidden>复制完整 Prompt</button>
       <a class="button" href="files/ep64-bs256-m128-region-x-prompt.txt">打开纯文本</a>
-      <a class="button" href="files/x-ep64-bs256-m128-handoff.zip" download>下载交接包</a>
+      <a class="button" href="files/x-ep64-bs256-m128-p257-d1815e5.zip" download>下载含 wheel 的实验包</a>
       <a class="button" href="ep64-urma-region-x-prompt.html">V5 历史 Prompt</a>
       <span id="copy-status" role="status"></span>
     </div>
     <pre class="prompt-body" id="prompt"># X Agent Prompt · POD EP64 · BS256 M128 A/B
 
-请在同一组已预约的 POD 八机八卡上，验证 **BS256 balanced** 的 M128 分组是否能让 mix0 更快。跑到审计通过，或定位第一处失败。源码来自 PR #7 合入后的 `develop/main`，基线提交 `c69b0dae5f113b6dceb33c0649cac13241c26c5d`。候选分支为 `zhaoyuhsin/DeepGEMM-Ascend-public:codex/ep64-bs256-group-m128`，锁定提交 `d1815e5aa599cca79eb61708f252bcf2dea248db`。
+请在本轮预约窗口内，在能访问 Region X 共享盘和 deepep_test 的协调宿主机执行一次。已封存 CANN 9.3.0.P257 / CPython 3.12.13 / Linux aarch64 wheel，候选提交 d1815e5aa599cca79eb61708f252bcf2dea248db。wheel SHA-256 为 43f15ba635123b6767a59f996a22ba7e50b4f5ce134ba9d465307e9ad2ee490f。包已通过原生导入、同入口 prepare-only 及 EP64 BS256 两条路径的 timer-on 设备编译。EP64 实机结果由本轮采集。
 
-## 对照口径
+## 测试口径
 
-- 两条路径共用候选提交构建的同一个 wheel。A 是 mix0 在 BS256 的默认路径 V0，M256、普通 SymmBuffer 和 URMA Combine。B 用 `union_sync=&#x27;v5-m128&#x27;`、显式 `low_latency=True, combine_urma=True`，注册 capacity 256。MTE 只用于同输入 BF16 正确性参考。
-- 固定每 rank 256 token，H5120、I2304、384 routed 专家、top-k 6、1 个共享专家、activation clamp 10、BF16 输出、RMSNorm 关闭。只测 balanced。两条路径同输入、权重和路由，在一次 EP64 建链会话中按 A → B → B → A 执行。每个阶段预热 10 轮、采样 15 轮，每路径共 30 轮。两边每轮开启设备时钟对齐和 timer v4。
-- 性能口径是 timer v4 的整核跨度。每轮先取 64 rank 中最大值，再算 p50/p95。保留每条路径最慢实测轮的全 rank v4 trace。每卡 6 个专家各收 256 行，非本机 URMA 写回 **1344 行/卡**。A 的 routed GMM1 应覆盖 6 个 M-block，B 应覆盖 12 个。B 的 rank 0–31 先走 G1 再走 G2，rank 32–63 镜像执行。
+- 使用同一组已预约 POD 8 台 × 8 卡，同一 wheel 和同一建链会话。A 为 mix0 在 BS256 的 V0 URMA、M256。B 为 `union_sync='v5-m128'`、M128。两边都用 LL URMA Combine。MTE 用于同输入 BF16 正确性对拍。
+- 每 rank BS256，H5120 / I2304 / E384 / top-k 6 / shared 1，activation clamp 10，BF16，RMSNorm 关闭。只跑 balanced。按 A → B → B → A 执行，各阶段 10 轮热身、15 轮采样，每条路径有效 30 轮。两边每轮开启设备时钟对齐和 timer v4。
+- 每轮先取 64 rank 中最长的整核 timer span，再算 p50/p95。校验每卡六个专家各收 256 行，跨机 URMA 写回 1344 行/卡，BF16 输出逐位相等。A 的 routed GMM1 应覆盖 6 块，B 应覆盖 12 块。
 
-## 预约前准备
+## 一次启动
 
-在具备 Region X CANN P257 构建环境的协调容器执行下面整段。命令下载并校验网页交接包，构建候选 wheel，封存启动器，验证原生导入。准备时无需占用 64 卡。
+把第一行占位符替换成**本轮**已预约的 hosts 文件绝对路径、端口和按 hosts 顺序排列的八个物理 Union 端口 ID。前四台属于 G1，后四台属于 G2。容器通信 IP 与 SSH 目标不同时，在最后一个物理口 ID 后追加 `--ssh-hosts` 和本轮 SSH 清单。整段执行一次。脚本下载已封存 wheel、验 SHA、检查目标容器原生导入，随后分发给八台节点。若要做无占卡预演，在第一行末尾追加 `--prepare-only`。
 
-```bash
-set -eo pipefail
+bash -s -- "&lt;本轮 hosts 绝对路径&gt;" "&lt;本轮预约端口&gt;" "&lt;口0&gt;" "&lt;口1&gt;" "&lt;口2&gt;" "&lt;口3&gt;" "&lt;口4&gt;" "&lt;口5&gt;" "&lt;口6&gt;" "&lt;口7&gt;" &lt;&lt;'REGION_X_BS256_M128'
+set -euo pipefail
+(( $# &gt;= 10 )) || { echo '需要 hosts、端口和同序的八个物理口 ID' &gt;&amp;2; exit 2; }
+HOSTS=$1
+PORT=$2
+shift 2
+PORT_ORDER=("${@:1:8}")
+shift 8
+for value in "$PORT" "${PORT_ORDER[@]}"; do
+    [[ "$value" =~ ^[0-9]+$ ]] || { echo '预约端口和物理口 ID 必须是数字' &gt;&amp;2; exit 2; }
+done
+[[ "$HOSTS" = /* &amp;&amp; -r "$HOSTS" ]] || { echo 'hosts 文件必须是可读的绝对路径' &gt;&amp;2; exit 2; }
 SHARE=/mnt/share/ep64-flash-region-x
-test -d &quot;$SHARE&quot;
-mkdir -p &quot;$SHARE/artifacts-timer&quot;
-STAGE=$(mktemp -d &quot;$SHARE/artifacts-timer/bs256-m128-handoff.XXXXXXXX&quot;)
-ZIP=&quot;$STAGE/x-ep64-bs256-m128-handoff.zip&quot;
-ZIP_SHA=80a7c65c8733c1a8313f5ae0690ce79e6a2563eba470cf10864a27f9f252b436
-fetch_checked() {
-    curl -fLsS --connect-timeout 8 --max-time 45 &quot;$1&quot; -o &quot;$ZIP&quot; &amp;&amp;
-        printf &#x27;%s  %s\n&#x27; &quot;$ZIP_SHA&quot; &quot;$ZIP&quot; | sha256sum -c -
-}
-fetch_checked &quot;https://zhaoyuhsin.github.io/downloads/files/x-ep64-bs256-m128-handoff.zip&quot; ||
-    fetch_checked &quot;https://raw.githubusercontent.com/zhaoyuhsin/zhaoyuhsin.github.io/main/downloads/files/x-ep64-bs256-m128-handoff.zip&quot;
-python3 -m zipfile -e &quot;$ZIP&quot; &quot;$STAGE&quot;
-HANDOFF=&quot;$STAGE/x-handoff&quot;
-source &quot;$HANDOFF/ascend_env_wrapper.sh&quot;
-TORCH_SITE=/usr/local/python3.12.13/lib/python3.12/site-packages
-export LD_LIBRARY_PATH=&quot;$TORCH_SITE/torch/lib:$TORCH_SITE/torch_npu/lib:${LD_LIBRARY_PATH:-}&quot;
-BUILD_PY=/usr/local/python3.12.13/bin/python
-X_PY=/deepep-test/timer-env-main/bin/python
-HEAD_SHA=d1815e5aa599cca79eb61708f252bcf2dea248db
-mkdir -p &quot;$SHARE/artifacts-timer&quot;
-WORK=$(mktemp -d &quot;$SHARE/artifacts-timer/bs256-m128.XXXXXXXX&quot;)
-git clone --single-branch --branch codex/ep64-bs256-group-m128 \
-  https://github.com/zhaoyuhsin/DeepGEMM-Ascend-public.git &quot;$WORK/source&quot;
-git -C &quot;$WORK/source&quot; checkout --detach &quot;$HEAD_SHA&quot;
-test &quot;$(git -C &quot;$WORK/source&quot; rev-parse HEAD)&quot; = &quot;$HEAD_SHA&quot;
-git -C &quot;$WORK/source&quot; submodule update --init -- third-party/deep-jit third-party/magic_enum
-bash &quot;$HANDOFF/build_wheel_x.sh&quot; &quot;$WORK/source&quot; &quot;$BUILD_PY&quot; &quot;$WORK/wheel&quot;
-WHEEL=$(&lt; &quot;$WORK/wheel/wheel-name.txt&quot;)
-&quot;$BUILD_PY&quot; -B &quot;$HANDOFF/run_once.py&quot; --checkout &quot;$WORK/source&quot; \
-  --seal-wheel &quot;$WORK/wheel/$WHEEL&quot; --output &quot;$WORK/bundle&quot;
-&quot;$X_PY&quot; -I -B &quot;$HANDOFF/verify_x_native.py&quot; &quot;$WORK/bundle&quot;
-printf &#x27;HANDOFF=%s\nBUNDLE=%s\n&#x27; &quot;$HANDOFF&quot; &quot;$WORK/bundle&quot;
-```
-
-若 P257 构建缺少 C++20 `&lt;format&gt;` 或 elfutils 头，复用本轮已验证的构建工具链或兼容 include 目录，通过 `CXX`、`CC` 或 `M128_X_COMPAT_INCLUDE` 局部传入并记录，不改已锁定内核。若 X 无法拉取 GitHub 分支或依赖，回传失败环节和第一条错误，等待按同一 SHA 交接源码或已构建 wheel。先拿到 `IMPORT_OK`，再用下面相同入口追加 `--prepare-only` 演练。核对 manifest 的 wheel SHA、唯一 case `bs256_balanced` 和 64 项物理端口展开映射。
-
-## 预约窗口内执行
-
-在能 SSH 到这八台已预约宿主机的协调节点执行一次。沿用准备阶段打印的 `HANDOFF` 和 `BUNDLE` 绝对路径。其余变量填本轮授权值，`PORT_ORDER` 是按 hosts 文件顺序排列的八个**物理** Union 端口 ID。前四台属于 G1，后四台属于 G2。仅当容器通信 IP 与 SSH 目标不同时，追加 `--ssh-hosts &quot;$SSH_HOSTS&quot;`。沿用已经核验的 SSH host keys，按正常准入运行。
-
-```bash
-python3 -u -B &quot;$BUNDLE/run_once.py&quot; \
-  --share /mnt/share/ep64-flash-region-x \
-  --hosts &quot;$HOSTS&quot; --port &quot;$PORT&quot; \
-  --union-port-order &quot;${PORT_ORDER[@]}&quot; \
-  --ascend-env &quot;$HANDOFF/ascend_env_wrapper.sh&quot;
-```
+NAME=x-ep64-bs256-m128-p257-d1815e5.zip
+ZIP_SHA=9c47ec416c64dacd33a057591599bbfdc53e9fd2f77e6b6f854199f90e9445d5
+MANIFEST_SHA=81dab1f5b04734c9d7dea6cb340046e858efa018b4715904427bf91530d7fbfb
+BASE="$SHARE/artifacts-timer"
+STAGE="$BASE/bs256-m128-p257-d1815e5-${ZIP_SHA:0:12}"
+verify_stage() (
+    cd "$1"
+    printf '%s  SHA256SUMS\n' "$MANIFEST_SHA" | sha256sum -c -
+    sha256sum -c SHA256SUMS
+)
+mkdir -p -- "$BASE"
+if [[ ! -d "$STAGE" ]]; then
+    TMP=$(mktemp -d "$BASE/.bs256-m128-p257-d1815e5.XXXXXX")
+    trap 'rm -rf -- "$TMP"' EXIT
+    ZIP="$TMP/$NAME"
+    verify_zip() { printf '%s  %s\n' "$ZIP_SHA" "$ZIP" | sha256sum -c -; }
+    if ! curl -fLsS --connect-timeout 8 --max-time 45 "https://zhaoyuhsin.github.io/downloads/files/$NAME" -o "$ZIP" || ! verify_zip; then
+        curl -fLsS --connect-timeout 8 --max-time 45 "https://raw.githubusercontent.com/zhaoyuhsin/zhaoyuhsin.github.io/main/downloads/files/$NAME" -o "$ZIP"
+        verify_zip
+    fi
+    python3 -m zipfile -e "$ZIP" "$TMP"
+    verify_stage "$TMP/bs256-m128-p257-d1815e5"
+    mv -T -n -- "$TMP/bs256-m128-p257-d1815e5" "$STAGE"
+fi
+verify_stage "$STAGE"
+PREPARE_ONLY=0
+for arg in "$@"; do
+    if [[ "$arg" == --prepare-only ]]; then PREPARE_ONLY=1; fi
+done
+if (( ! PREPARE_ONLY )); then
+    docker exec deepep_test bash -eo pipefail -c '
+        source "$1/ascend_env_wrapper.sh"
+        site=/usr/local/python3.12.13/lib/python3.12/site-packages
+        export LD_LIBRARY_PATH="$site/torch/lib:$site/torch_npu/lib:${LD_LIBRARY_PATH:-}"
+        exec /deepep-test/timer-env-main/bin/python -I -B "$1/verify_x_native.py" "$1/bundle"
+    ' region-x-bs256-m128 "$STAGE"
+fi
+bash "$STAGE/run_x.sh" --share "$SHARE" --hosts "$HOSTS" --port "$PORT" --union-port-order "${PORT_ORDER[@]}" "$@"
+REGION_X_BS256_M128
 
 ## 回传
 
-启动先回传 `RUN`。以 `DONE` 和 `RUN/summary.json` 审计通过为准。回传 p50/p95、变化比例和 workspace 字节数，并附 `comparison.csv`、`iterations.json`、`trace-index.csv`。两条路径各应有 64 份 JSON 与 cycle CSV。在新卡上看 GMM1 首个发射、最后一个 Dispatch、C1/C2 发射尾段及首笔 Reduce。如果第一处失败，保留 RUN，给出失败阶段、具体 rank／节点、首条错误及 `launcher-logs` 或节点本地 `worker.log` 路径。未完成的结果标为未完成。
-
-交接包包含构建、启动和审计脚本。已用合成 wheel 演练封存与 prepare-only，并用实际 EP32 balanced 回执验证审计逻辑。X 的 P257 wheel 构建、目标容器导入及 64 卡运行仍需按上述流程完成。
+启动先回传 RUN。成功以 DONE 和 RUN/summary.json 审计通过为准。回传 p50/p95、变化比例、workspace 字节数、comparison.csv、iterations.json、trace-index.csv。每条路径保留最慢实测轮的全 rank trace，各应有 64 份 JSON 和 cycle CSV。若失败，保留 RUN，回传失败阶段、首条具体错误、rank 或节点，以及对应日志路径。
 </pre>
   </main>
   <script>
