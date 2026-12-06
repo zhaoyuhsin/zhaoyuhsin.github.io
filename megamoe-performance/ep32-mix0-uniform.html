@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="MegaMoE EP32 uniform，PR #7 的 mix0 URMA Combine 与 MTE 在六档 BS 下的实测及 BS1024 尾段分析。">
+  <title>EP32 uniform：MTE 与 mix0 · YuHsin</title>
+  <link rel="icon" href="../assets/favicon.svg">
+  <link rel="stylesheet" href="../assets/home.css">
+  <style>
+    main { max-width: 1050px; padding-bottom: 3rem; }
+    .report-header { padding: 3rem 0 1rem; }
+    .report-header h1 { font-size: clamp(1.9rem, 5vw, 3.2rem); margin: .7rem 0; }
+    .report-header p, .context { color: var(--muted); }
+    .report-block { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: clamp(1rem, 3vw, 1.8rem); margin: 1.25rem 0; }
+    .report-block h2 { margin: 0 0 .7rem; }
+    .report-block p + p { margin-top: .8rem; }
+    .table-scroll { overflow-x: auto; margin: 1rem 0; }
+    table { width: 100%; min-width: 34rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    caption { text-align: left; color: var(--muted); padding-bottom: .45rem; }
+    th, td { padding: .65rem .7rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    thead th { background: #f1f5f6; }
+    tr > :first-child { text-align: left; }
+    .faster { color: #096449; font-weight: 700; }
+    .slower { color: #963b2d; font-weight: 700; }
+    .flat { color: var(--muted); }
+    .milestones { display: grid; gap: .55rem; padding-left: 1.3rem; }
+    .milestones li::marker { color: var(--accent); }
+    .milestones time { display: inline-block; min-width: 6.4em; font-variant-numeric: tabular-nums; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <header class="site-header">
+    <a class="brand" href="../"><span class="mark">YH</span>YuHsin</a>
+    <nav aria-label="主导航"><a href="index.html">性能实验室</a><a href="../#experiments">全部实验</a></nav>
+  </header>
+  <main id="main">
+    <header class="report-header">
+      <p class="eyebrow">MegaMoE 性能实验 · 2026-12-06</p>
+      <h1>EP32 uniform：MTE 与 mix0</h1>
+      <p>mix0 固定指 PR #7 的当前方案。本页在 EP32 对拍时显式启用它的 V0 URMA Combine 路径，并与同一提交的 MTE 路径比较。</p>
+    </header>
+    <section class="report-block" aria-labelledby="results">
+      <h2 id="results">六档实测</h2>
+      <p>BS32/64 用 MTE 更快，BS128/256 两条路径接近。BS512 的整核 p50 降低 2.30%，BS1024 降低 5.09%，节省 36.60 µs。</p>
+      <div class="table-scroll" role="region" aria-label="六档 MTE 和 mix0 耗时" tabindex="0">
+        <table>
+          <caption>整核耗时单位为 µs。p50 收益按（MTE − mix0）÷ MTE 计算，正值表示更快。</caption>
+          <thead><tr><th scope="col">BS / 卡</th><th scope="col">MTE p50</th><th scope="col">mix0 p50</th><th scope="col">p50 收益</th><th scope="col">MTE p95</th><th scope="col">mix0 p95</th></tr></thead>
+          <tbody>
+          <tr><th scope="row">32</th><td>71.77</td><td>86.37</td><td class="slower">-20.34%</td><td>72.98</td><td>87.28</td></tr>
+          <tr><th scope="row">64</th><td>83.87</td><td>96.99</td><td class="slower">-15.63%</td><td>91.36</td><td>97.66</td></tr>
+          <tr><th scope="row">128</th><td>138.93</td><td>139.05</td><td class="flat">-0.08%</td><td>141.27</td><td>140.30</td></tr>
+          <tr><th scope="row">256</th><td>230.48</td><td>229.82</td><td class="flat">+0.29%</td><td>233.15</td><td>233.11</td></tr>
+          <tr><th scope="row">512</th><td>385.35</td><td>376.48</td><td class="faster">+2.30%</td><td>390.91</td><td>377.81</td></tr>
+          <tr><th scope="row">1024</th><td>719.20</td><td>682.61</td><td class="faster">+5.09%</td><td>728.46</td><td>696.37</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="context">同一提交 3ff2bbb，4 机 × 8 卡，H/I = 5120/2304，192 个 routed 专家，每 token 选 6 个，另有 1 个共享专家。路由设为 uniform，默认设备时钟对齐，两边每次采样都开 timer v4。MTE → mix0 → mix0 → MTE，每组预热 10 次、采 15 次。以 timer v4 的整核跨度为准，逐轮取 32 rank 最大值，再算 p50 和 p95。六档均通过 BF16 逐位对拍和行数检查。</p>
+    </section>
+    <section class="report-block" aria-labelledby="tail">
+      <h2 id="tail">BS1024 的尾段在等什么</h2>
+      <p>两条路径各自的慢轮里，AIV1 从最后一次 Combine ISSUE 结束到进入归约轮询的泳道中位数，MTE 为 0.24 µs，mix0 为 27.97 µs。ISSUE 记录发射，URMA 写回还要等完成队列（CQ）确认，再发布就绪。这个间隔也会与共享专家计算重叠。</p>
+      <ol class="milestones" aria-label="mix0 最慢一轮 rank 28 的四个时间点">
+        <li><time>650.72 µs</time> 最后一次 routed Combine ISSUE 结束</li>
+        <li><time>668.21 µs</time> 最后一条 AIV1 进入归约轮询</li>
+        <li><time>679.70 µs</time> 共享专家 GMM2 的最后一条等待结束</li>
+        <li><time>680.97 µs</time> 首笔归约发射</li>
+      </ol>
+      <p>上述时间点来自同一张 mix0 慢轮 trace，以该轮的对齐时间为原点。共享专家就绪晚于 AIV1 进入轮询。要判断提前提交能省多少，得看首笔归约和整核结束是否一起往前移。</p>
+    </section>
+    <section class="report-block" aria-labelledby="optimization">
+      <h2 id="optimization">尾批提前提交实验</h2>
+      <p>候选只在 BS1024 最后四个 routed M-block 中，当 AIV1 正等下一块 GMM2 时，把待发 WQE 阈值从 16 行降到 8 行。保留 CQ 完成确认、对端 ready 顺序和 ring 回收条件。</p>
+      <!-- tail-result -->
+      <p>用同一组 32 卡，按 mix0 → 候选 → 候选 → mix0 交替跑。每一组保留同输入的 MTE 对照，比较逐轮最慢 rank 的整核 p50 和 p95。</p>
+      <p class="context">这组 EP32 数据用于定位统一路由下的收益和长尾。POD EP64 的 V5 选路需要在实际 Union 端口拓扑上另行对照。</p>
+    </section>
+  </main>
+</body>
+</html>
