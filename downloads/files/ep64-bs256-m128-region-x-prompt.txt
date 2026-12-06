@@ -1,0 +1,70 @@
+# X Agent Prompt · POD EP64 · BS256 M128 A/B
+
+请在同一组已预约的 POD 八机八卡上，验证 **BS256 balanced** 的 M128 分组是否能让 mix0 更快。跑到审计通过，或定位第一处失败。源码来自 PR #7 合入后的 `develop/main`，基线提交 `c69b0dae5f113b6dceb33c0649cac13241c26c5d`。候选分支为 `zhaoyuhsin/DeepGEMM-Ascend-public:codex/ep64-bs256-group-m128`，锁定提交 `d1815e5aa599cca79eb61708f252bcf2dea248db`。
+
+## 对照口径
+
+- 两条路径共用候选提交构建的同一个 wheel。A 是 mix0 在 BS256 的默认路径 V0，M256、普通 SymmBuffer 和 URMA Combine。B 用 `union_sync='v5-m128'`、显式 `low_latency=True, combine_urma=True`，注册 capacity 256。MTE 只用于同输入 BF16 正确性参考。
+- 固定每 rank 256 token，H5120、I2304、384 routed 专家、top-k 6、1 个共享专家、activation clamp 10、BF16 输出、RMSNorm 关闭。只测 balanced。两条路径同输入、权重和路由，在一次 EP64 建链会话中按 A → B → B → A 执行。每个阶段预热 10 轮、采样 15 轮，每路径共 30 轮。两边每轮开启设备时钟对齐和 timer v4。
+- 性能口径是 timer v4 的整核跨度。每轮先取 64 rank 中最大值，再算 p50/p95。保留每条路径最慢实测轮的全 rank v4 trace。每卡 6 个专家各收 256 行，非本机 URMA 写回 **1344 行/卡**。A 的 routed GMM1 应覆盖 6 个 M-block，B 应覆盖 12 个。B 的 rank 0–31 先走 G1 再走 G2，rank 32–63 镜像执行。
+
+## 预约前准备
+
+在具备 Region X CANN P257 构建环境的协调容器执行下面整段。命令下载并校验网页交接包，构建候选 wheel，封存启动器，验证原生导入。准备时无需占用 64 卡。
+
+```bash
+set -eo pipefail
+SHARE=/mnt/share/ep64-flash-region-x
+test -d "$SHARE"
+mkdir -p "$SHARE/artifacts-timer"
+STAGE=$(mktemp -d "$SHARE/artifacts-timer/bs256-m128-handoff.XXXXXXXX")
+ZIP="$STAGE/x-ep64-bs256-m128-handoff.zip"
+ZIP_SHA=80a7c65c8733c1a8313f5ae0690ce79e6a2563eba470cf10864a27f9f252b436
+fetch_checked() {
+    curl -fLsS --connect-timeout 8 --max-time 45 "$1" -o "$ZIP" &&
+        printf '%s  %s\n' "$ZIP_SHA" "$ZIP" | sha256sum -c -
+}
+fetch_checked "https://zhaoyuhsin.github.io/downloads/files/x-ep64-bs256-m128-handoff.zip" ||
+    fetch_checked "https://raw.githubusercontent.com/zhaoyuhsin/zhaoyuhsin.github.io/main/downloads/files/x-ep64-bs256-m128-handoff.zip"
+python3 -m zipfile -e "$ZIP" "$STAGE"
+HANDOFF="$STAGE/x-handoff"
+source "$HANDOFF/ascend_env_wrapper.sh"
+TORCH_SITE=/usr/local/python3.12.13/lib/python3.12/site-packages
+export LD_LIBRARY_PATH="$TORCH_SITE/torch/lib:$TORCH_SITE/torch_npu/lib:${LD_LIBRARY_PATH:-}"
+BUILD_PY=/usr/local/python3.12.13/bin/python
+X_PY=/deepep-test/timer-env-main/bin/python
+HEAD_SHA=d1815e5aa599cca79eb61708f252bcf2dea248db
+mkdir -p "$SHARE/artifacts-timer"
+WORK=$(mktemp -d "$SHARE/artifacts-timer/bs256-m128.XXXXXXXX")
+git clone --single-branch --branch codex/ep64-bs256-group-m128 \
+  https://github.com/zhaoyuhsin/DeepGEMM-Ascend-public.git "$WORK/source"
+git -C "$WORK/source" checkout --detach "$HEAD_SHA"
+test "$(git -C "$WORK/source" rev-parse HEAD)" = "$HEAD_SHA"
+git -C "$WORK/source" submodule update --init -- third-party/deep-jit third-party/magic_enum
+bash "$HANDOFF/build_wheel_x.sh" "$WORK/source" "$BUILD_PY" "$WORK/wheel"
+WHEEL=$(< "$WORK/wheel/wheel-name.txt")
+"$BUILD_PY" -B "$HANDOFF/run_once.py" --checkout "$WORK/source" \
+  --seal-wheel "$WORK/wheel/$WHEEL" --output "$WORK/bundle"
+"$X_PY" -I -B "$HANDOFF/verify_x_native.py" "$WORK/bundle"
+printf 'HANDOFF=%s\nBUNDLE=%s\n' "$HANDOFF" "$WORK/bundle"
+```
+
+若 P257 构建缺少 C++20 `<format>` 或 elfutils 头，复用本轮已验证的构建工具链或兼容 include 目录，通过 `CXX`、`CC` 或 `M128_X_COMPAT_INCLUDE` 局部传入并记录，不改已锁定内核。若 X 无法拉取 GitHub 分支或依赖，回传失败环节和第一条错误，等待按同一 SHA 交接源码或已构建 wheel。先拿到 `IMPORT_OK`，再用下面相同入口追加 `--prepare-only` 演练。核对 manifest 的 wheel SHA、唯一 case `bs256_balanced` 和 64 项物理端口展开映射。
+
+## 预约窗口内执行
+
+在能 SSH 到这八台已预约宿主机的协调节点执行一次。沿用准备阶段打印的 `HANDOFF` 和 `BUNDLE` 绝对路径。其余变量填本轮授权值，`PORT_ORDER` 是按 hosts 文件顺序排列的八个**物理** Union 端口 ID。前四台属于 G1，后四台属于 G2。仅当容器通信 IP 与 SSH 目标不同时，追加 `--ssh-hosts "$SSH_HOSTS"`。沿用已经核验的 SSH host keys，按正常准入运行。
+
+```bash
+python3 -u -B "$BUNDLE/run_once.py" \
+  --share /mnt/share/ep64-flash-region-x \
+  --hosts "$HOSTS" --port "$PORT" \
+  --union-port-order "${PORT_ORDER[@]}" \
+  --ascend-env "$HANDOFF/ascend_env_wrapper.sh"
+```
+
+## 回传
+
+启动先回传 `RUN`。以 `DONE` 和 `RUN/summary.json` 审计通过为准。回传 p50/p95、变化比例和 workspace 字节数，并附 `comparison.csv`、`iterations.json`、`trace-index.csv`。两条路径各应有 64 份 JSON 与 cycle CSV。在新卡上看 GMM1 首个发射、最后一个 Dispatch、C1/C2 发射尾段及首笔 Reduce。如果第一处失败，保留 RUN，给出失败阶段、具体 rank／节点、首条错误及 `launcher-logs` 或节点本地 `worker.log` 路径。未完成的结果标为未完成。
+
+交接包包含构建、启动和审计脚本。已用合成 wheel 演练封存与 prepare-only，并用实际 EP32 balanced 回执验证审计逻辑。X 的 P257 wheel 构建、目标容器导入及 64 卡运行仍需按上述流程完成。
