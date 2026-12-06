@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="MegaMoE EP32 balanced 路由下，MTE 与 PR #7 mix0 URMA Combine 的六档实测对比。">
+  <title>EP32 balanced · MTE 与 mix0 | YuHsin</title>
+  <link rel="icon" href="../assets/favicon.svg">
+  <link rel="stylesheet" href="../assets/home.css">
+  <style>
+    body { font-size: 1.067rem; }
+    .site-header nav { flex-wrap: wrap; gap: .5rem 1rem; font-size: .94rem; }
+    main { max-width: 1050px; padding-bottom: 3rem; }
+    .report-header { padding: 2.5rem 0 .5rem; }
+    .report-header h1 { font-size: clamp(1.9rem, 5vw, 3.2rem); margin: .7rem 0; }
+    .report-header p, caption, .context { color: var(--muted); }
+    .report-block { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: clamp(1rem, 3vw, 1.8rem); margin: 1.25rem 0; }
+    .report-block h2 { margin: 0 0 .7rem; }
+    .report-block a { color: var(--accent); text-decoration: underline; text-underline-offset: .18rem; }
+    .table-scroll { overflow-x: auto; margin: 1rem 0; }
+    table { width: 100%; min-width: 40rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    caption { text-align: left; padding-bottom: .45rem; }
+    th, td { padding: .6rem .65rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    thead th { background: #f1f5f6; }
+    tr > :first-child { text-align: left; }
+    .faster { color: #096449; font-weight: 700; }
+    .slower { color: #963b2d; font-weight: 700; }
+    .flat { color: var(--muted); }
+    @media (max-width: 440px) { .site-header { flex-wrap: wrap; gap: .65rem 1rem; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <header class="site-header">
+    <a class="brand" href="../"><span class="mark" aria-hidden="true">YH</span>YuHsin</a>
+    <nav aria-label="主导航">
+      <a href="../#experiments">全部实验</a>
+      <a href="ep32-mix0-uniform.html">EP32 uniform</a>
+    </nav>
+  </header>
+  <main id="main">
+    <header class="report-header">
+      <p>MegaMoE 性能实验 · <time datetime="2026-12-06">2026-12-06</time></p>
+      <h1>EP32 balanced · MTE 与 mix0</h1>
+      <p>mix0 指 PR #7 的方案。本次 EP32 实验在同一提交上对比 MTE 与显式启用的 V0 URMA Combine。</p>
+    </header>
+    <section class="report-block" aria-labelledby="results">
+      <h2 id="results">六档实测</h2>
+      <p>BS32、64 上 MTE 更快。BS128 上 mix0 的 p50 低 1.59%，BS256–1024 低 10.79%–13.50%。BS1024 从 820.04 µs 降到 714.30 µs，节省 105.74 µs。</p>
+      <div class="table-scroll" role="region" aria-label="六档整核时延对比" tabindex="0">
+        <table>
+          <caption>耗时单位为 µs。收益 =（MTE 耗时 − mix0 耗时）÷ MTE 耗时，正值表示 mix0 更快。</caption>
+          <thead>
+            <tr><th scope="col">BS / 卡</th><th scope="col">MTE p50</th><th scope="col">mix0 p50</th><th scope="col">p50 收益</th>
+                <th scope="col">MTE p95</th><th scope="col">mix0 p95</th><th scope="col">p95 收益</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">32</th><td>71.66</td><td>86.44</td><td class="slower">-20.64%</td><td>73.72</td><td>87.51</td><td class="slower">-18.70%</td></tr>
+            <tr><th scope="row">64</th><td>87.03</td><td>97.42</td><td class="slower">-11.94%</td><td>88.55</td><td>99.25</td><td class="slower">-12.09%</td></tr>
+            <tr><th scope="row">128</th><td>140.73</td><td>138.49</td><td class="faster">+1.59%</td><td>143.79</td><td>140.23</td><td class="faster">+2.48%</td></tr>
+            <tr><th scope="row">256</th><td>256.18</td><td>228.53</td><td class="faster">+10.79%</td><td>259.76</td><td>229.45</td><td class="faster">+11.67%</td></tr>
+            <tr><th scope="row">512</th><td>438.73</td><td>379.50</td><td class="faster">+13.50%</td><td>443.34</td><td>382.94</td><td class="faster">+13.62%</td></tr>
+            <tr><th scope="row">1024</th><td>820.04</td><td>714.30</td><td class="faster">+12.89%</td><td>830.26</td><td>727.18</td><td class="faster">+12.42%</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="report-block" aria-labelledby="protocol">
+      <h2 id="protocol">测量口径</h2>
+      <p>4 机 × 8 卡，hidden 5120、中间维度 2304、192 个路由专家、top-k 6、1 个共享专家。balanced 路由下，每个专家收到的 token 数相同。输出为 BF16，RMSNorm 关闭。</p>
+      <p>两条路径使用相同输入和权重，开启设备时钟对齐与 timer v4。按 MTE → mix0 → mix0 → MTE 跑，每组预热 10 次、采样 15 次。每轮取 32 个 rank 中最长的整核耗时，按每条路径的 30 轮算 p50 和 p95。</p>
+      <p>六档均通过 32 rank 的 BF16 逐位对拍、专家接收行数和 URMA 跨机写回行数校验。结果适用于这组 EP32 balanced 测试。EP64 按 BS 自动选择路径的结果需要在对应拓扑上实测。</p>
+      <p class="context">测试提交 <code>3ff2bbb</code>。<a href="https://github.com/baimangmang3/DeepGEMM-Ascend-public/pull/7">查看 PR #7</a></p>
+    </section>
+  </main>
+</body>
+</html>
