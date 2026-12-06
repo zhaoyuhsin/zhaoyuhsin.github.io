@@ -26,7 +26,7 @@
     .flat { color: var(--muted); }
     .milestones { display: grid; gap: .55rem; padding-left: 1.3rem; }
     .milestones li::marker { color: var(--accent); }
-    .milestones time { display: inline-block; min-width: 6.4em; font-variant-numeric: tabular-nums; font-weight: 700; }
+    .milestones .tick { display: inline-block; min-width: 6.4em; font-variant-numeric: tabular-nums; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -64,18 +64,30 @@
       <h2 id="tail">BS1024 的尾段在等什么</h2>
       <p>两条路径各自的慢轮里，AIV1 从最后一次 Combine ISSUE 结束到进入归约轮询的泳道中位数，MTE 为 0.24 µs，mix0 为 27.97 µs。ISSUE 记录发射，URMA 写回还要等完成队列（CQ）确认，再发布就绪。这个间隔也会与共享专家计算重叠。</p>
       <ol class="milestones" aria-label="mix0 最慢一轮 rank 28 的四个时间点">
-        <li><time>650.72 µs</time> 最后一次 routed Combine ISSUE 结束</li>
-        <li><time>668.21 µs</time> 最后一条 AIV1 进入归约轮询</li>
-        <li><time>679.70 µs</time> 共享专家 GMM2 的最后一条等待结束</li>
-        <li><time>680.97 µs</time> 首笔归约发射</li>
+        <li><span class="tick">650.72 µs</span> 最后一次 routed Combine ISSUE 结束</li>
+        <li><span class="tick">668.21 µs</span> 最后一条 AIV1 进入归约轮询</li>
+        <li><span class="tick">679.70 µs</span> 共享专家 GMM2 的最后一条等待结束</li>
+        <li><span class="tick">680.97 µs</span> 首笔归约发射</li>
       </ol>
       <p>上述时间点来自同一张 mix0 慢轮 trace，以该轮的对齐时间为原点。共享专家就绪晚于 AIV1 进入轮询。要判断提前提交能省多少，得看首笔归约和整核结束是否一起往前移。</p>
     </section>
     <section class="report-block" aria-labelledby="optimization">
       <h2 id="optimization">尾批提前提交实验</h2>
       <p>候选只在 BS1024 最后四个 routed M-block 中，当 AIV1 正等下一块 GMM2 时，把待发 WQE 阈值从 16 行降到 8 行。保留 CQ 完成确认、对端 ready 顺序和 ring 回收条件。</p>
-      <!-- tail-result -->
-      <p>用同一组 32 卡，按 mix0 → 候选 → 候选 → mix0 交替跑。每一组保留同输入的 MTE 对照，比较逐轮最慢 rank 的整核 p50 和 p95。</p>
+      <p>同一组 32 卡交替跑四组，每组各采 30 个 URMA 样本和 30 个同输入的 MTE 样本。四组均通过 BF16 逐位对拍、URMA 写回行数和专家接收计数校验。</p>
+      <div class="table-scroll" role="region" aria-label="BS1024 尾批优化交替对照" tabindex="0">
+        <table>
+          <caption>逐轮取最慢 rank，单位 µs。BS1024 · uniform · 时钟对齐和 timer v4 开启。</caption>
+          <thead><tr><th scope="col">运行顺序</th><th scope="col">URMA p50</th><th scope="col">URMA p95</th><th scope="col">同组 MTE p50</th></tr></thead>
+          <tbody>
+          <tr><th scope="row">1 · mix0</th><td>681.85</td><td>694.32</td><td>717.77</td></tr>
+          <tr><th scope="row">2 · 提前提交</th><td>681.06</td><td>696.08</td><td>720.32</td></tr>
+          <tr><th scope="row">3 · 提前提交</th><td>681.84</td><td>698.39</td><td>719.61</td></tr>
+          <tr><th scope="row">4 · mix0</th><td>682.06</td><td>696.76</td><td>722.78</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>保留 mix0。</strong> 提前提交的 p50 只变化约 1 µs，p95 没有改善。四张 URMA 慢轮上，共享专家 GMM2 的最后一条等待比最后一条 AIV1 进入归约轮询晚 11.2–16.3 µs，首笔归约在共享 GMM2 等待结束后 0.75–1.43 µs 发射。下一轮优先拆开共享 GMM2 最后一笔 AIC 发射、FIX 写回和 AIV1 回收，确认要调的是 AIC 发射顺序还是 epilogue 推进。</p>
       <p class="context">这组 EP32 数据用于定位统一路由下的收益和长尾。POD EP64 的 V5 选路需要在实际 Union 端口拓扑上另行对照。</p>
     </section>
   </main>
