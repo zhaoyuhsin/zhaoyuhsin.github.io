@@ -1,0 +1,72 @@
+# X Agent Prompt · POD EP64 · V5 与 V7 8 行 A/B
+
+请在预约窗口内，从能访问 Region X 共享盘和 deepep_test 的协调宿主机启动一次，跟到 DONE 或首个失败。已封存 CANN 9.3.0.P257、CPython 3.12.13、Linux aarch64 wheel。主线基线为 c69b0dae5f113b6dceb33c0649cac13241c26c5d，V7 实验提交为 1b6981371c96155bd60b11238d4ed08d4b51e953。wheel SHA-256 为 dcb63972a89f511d8ba2ef523dbcc779fe90f62643b90c84e360900c1d30e75e。已完成原生导入、prepare-only 和四个计时内核的设备编译。
+
+## 测量口径
+
+- 使用同一组已预约 POD 8 台 × 8 卡。建链一次，按每卡 BS1024 → BS512 顺序运行。H5120 / I2304 / E384 / top-k 6 / shared 1，clamp 10，BF16，RMSNorm 关闭，exact balanced。每个 BS 内 A → B → B → A，各 pass 10 轮预热、15 轮采样。
+- A 是主线 V5 Lag 的 32 行 WQE 批上限，B 是 V7 的 8 行上限。单 wheel 使用两个 JIT specialization，runner 自动切换。两边均用 LL URMA、相同 workspace、相同口序、时钟对齐和 timer v4。MTE 用于同输入正确性参考。
+- 每轮先取 64 rank 中最长的整核 timer span，再算 p50/p95。BS1024 每专家收 1024 行、跨机写回 5376 行/卡、24 个 routed M-block。BS512 对应 512 行、2688 行/卡、12 个 routed M-block。检查 BF16 逐位一致、写回行数和 workspace。
+
+## 一次启动
+
+填入本轮 hosts 文件绝对路径、预约端口和按 hosts 顺序排列的 8 个物理 Union 口 ID。前四台为 G1，后四台为 G2。容器 IP 和 SSH 目标不同时，在第一行 here-doc 前追加 --ssh-hosts 和本轮 SSH 清单。设备例外只用本轮已批准的参数。整段执行一次。脚本会下载已封存包、校验 SHA、检查目标容器原生导入、完成八机准入并运行。可在第一行 here-doc 前追加 --prepare-only 预演。
+
+~~~bash
+bash -s -- "<本轮 hosts 绝对路径>" "<本轮预约端口>" "<口0>" "<口1>" "<口2>" "<口3>" "<口4>" "<口5>" "<口6>" "<口7>" <<'REGION_X_V7'
+set -euo pipefail
+(( $# >= 10 )) || { echo '需要 hosts、端口和同序的八个物理口 ID' >&2; exit 2; }
+HOSTS=$1
+PORT=$2
+shift 2
+PORT_ORDER=("${@:1:8}")
+shift 8
+for value in "$PORT" "${PORT_ORDER[@]}"; do
+    [[ "$value" =~ ^[0-9]+$ ]] || { echo '预约端口和物理口 ID 必须是数字' >&2; exit 2; }
+done
+[[ "$HOSTS" = /* && -r "$HOSTS" ]] || { echo 'hosts 文件必须是可读的绝对路径' >&2; exit 2; }
+SHARE=/mnt/share/ep64-flash-region-x
+NAME=x-ep64-v7-8rows-p257-1b69813.zip
+ZIP_SHA=1bdf37ee24bd7cf64eea0fdd526df9e0c9fb09ade2d97ae5bdbf1a6db921651a
+MANIFEST_SHA=1f9476ee7ec723ace08af5dc933661acdcabdd481b9b57a84f4b10cbe2edd864
+BASE="$SHARE/artifacts-timer"
+STAGE="$BASE/v7-8rows-p257-1b69813-${ZIP_SHA:0:12}"
+verify_stage() (
+    cd "$1"
+    printf '%s  SHA256SUMS\n' "$MANIFEST_SHA" | sha256sum -c -
+    sha256sum -c SHA256SUMS
+)
+mkdir -p -- "$BASE"
+if [[ ! -d "$STAGE" ]]; then
+    TMP=$(mktemp -d "$BASE/.v7-8rows-p257-1b69813.XXXXXX")
+    trap 'rm -rf -- "$TMP"' EXIT
+    ZIP="$TMP/$NAME"
+    verify_zip() { printf '%s  %s\n' "$ZIP_SHA" "$ZIP" | sha256sum -c -; }
+    if ! curl -fLsS --connect-timeout 8 --max-time 45 "https://zhaoyuhsin.github.io/downloads/files/$NAME" -o "$ZIP" || ! verify_zip; then
+        curl -fLsS --connect-timeout 8 --max-time 45 "https://raw.githubusercontent.com/zhaoyuhsin/zhaoyuhsin.github.io/main/downloads/files/$NAME" -o "$ZIP"
+        verify_zip
+    fi
+    python3 -m zipfile -e "$ZIP" "$TMP"
+    verify_stage "$TMP/v7-8rows-p257-1b69813"
+    mv -T -n -- "$TMP/v7-8rows-p257-1b69813" "$STAGE"
+fi
+verify_stage "$STAGE"
+PREPARE_ONLY=0
+for arg in "$@"; do
+    if [[ "$arg" == --prepare-only ]]; then PREPARE_ONLY=1; fi
+done
+if (( ! PREPARE_ONLY )); then
+    docker exec deepep_test bash -eo pipefail -c '
+        source "$1/ascend_env_wrapper.sh"
+        site=/usr/local/python3.12.13/lib/python3.12/site-packages
+        export LD_LIBRARY_PATH="$site/torch/lib:$site/torch_npu/lib:${LD_LIBRARY_PATH:-}"
+        exec /deepep-test/timer-env-main/bin/python -I -B "$1/verify_x_native.py" "$1/bundle"
+    ' region-x-v7 "$STAGE"
+fi
+bash "$STAGE/run_x.sh" --share "$SHARE" --hosts "$HOSTS" --port "$PORT" --union-port-order "${PORT_ORDER[@]}" "$@"
+REGION_X_V7
+~~~
+
+## 回传
+
+启动先回传 RUN。成功回传 DONE、RUN/summary.json、comparison.csv、iterations.json、trace-index.csv，以及两档 p50/p95 的绝对值与收益。每档保留 A/B 各自最慢轮的全 64 rank timer JSON 和 cycle CSV。失败时保留 RUN，回传失败阶段、第一条具体错误、rank 或节点和日志路径。
